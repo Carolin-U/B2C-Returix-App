@@ -1,4 +1,10 @@
-// Returix — Inbound-Order v13 (Strato-Variante)
+// Returix — Inbound-Order v14 (Strato-Variante)
+// Neu in v14: Versandmails legen im Paket-Tracking eine Sendung an (source = 'email').
+//   Sendungsnummer und Carrier werden aus Tracking-Links (DHL, DPD, Hermes, GLS, UPS) oder aus
+//   „Sendungsnummer: …“ im Text gelesen. Gleiche Sendungsnummer = gleiche Sendung; eine
+//   Zustell-Mail setzt den Status auf „zugestellt“. Ohne erkennbare Nummer gibt es höchstens
+//   eine Sendung pro Bestellung.
+// Bisher (v13):
 // Neu in v13: Neue Bestellungen mit bereits abgelaufener Rückgabefrist werden NICHT mehr angelegt
 //   (nur aktive Bestellungen zählen; alte Mails, die z. B. durch einen Filter nachträglich weitergeleitet
 //   werden, landen nicht im Dashboard). Bereits bekannte Bestellungen werden weiter aktualisiert.
@@ -80,6 +86,63 @@ function shopFromSender(origFrom: string, text: string): string | null {
 const ORDER_RE = /bestell|order|bestätigung|confirmation|vielen dank für (deinen|ihren) (ein)?kauf|versandbestätigung/i;
 const SHIP_RE = /versandbestätigung|versendet|verschickt|ist unterwegs|auf dem weg|shipped|dispatched|zugestellt|geliefert|delivered/i;
 const DAY_MS = 86400000;
+const DELIVERED_RE = /zugestellt|wurde geliefert|ist angekommen|delivered/i;
+
+// ── Sendungsnummer aus Versandmails ──
+type Tracking = { carrier: string; number: string | null };
+const TRACK_LINKS: [string, RegExp][] = [
+  ["dhl", /dhl\.(?:de|com)\/[^\s"'<>]*?(?:piececode|idc|tracking-id|trackingnumber|AWB)=([A-Z0-9]{8,35})/i],
+  ["dpd", /dpd\.(?:de|com)\/[^\s"'<>]*?(?:parcel\/|query=|parcelNumber=)([0-9]{14})/i],
+  ["hermes", /myhermes\.de\/[^\s"'<>]*?[#/=]([0-9]{14,16}|H[0-9A-Z]{15,19})/i],
+  ["gls", /gls-(?:group\.eu|pakete\.de)\/[^\s"'<>]*?(?:match|txtRefNo|parcelNo)=([0-9A-Z]{8,20})/i],
+  ["ups", /ups\.com\/[^\s"'<>]*?(?:tracknum|trackNums|InquiryNumber1)=(1Z[0-9A-Z]{16})/i],
+];
+const CARRIER_WORDS: [string, RegExp][] = [
+  ["dhl", /\bdhl\b|deutsche post/i], ["dpd", /\bdpd\b/i], ["hermes", /\bhermes\b/i],
+  ["gls", /\bgls\b/i], ["ups", /\bups\b/i], ["fedex", /\bfedex\b/i], ["amazon", /amazon logistics|swiship/i],
+];
+function parseTracking(text: string): Tracking {
+  for (const [carrier, re] of TRACK_LINKS) {
+    const m = text.match(re);
+    if (m) return { carrier, number: m[1].toUpperCase() };
+  }
+  const ups = text.match(/\b(1Z[0-9A-Z]{16})\b/);
+  if (ups) return { carrier: "ups", number: ups[1] };
+  const word = CARRIER_WORDS.find(([, re]) => re.test(text));
+  const labelled = text.match(/(?:sendungsnummer|sendungs-?nr\.?|tracking-?(?:nummer|number|id|code)|paketnummer|paket-?nr\.?|sendungs-?id|trackingnr\.?)[^A-Z0-9]{0,12}([A-Z0-9]{8,35})/i);
+  const number = labelled && /\d{6}/.test(labelled[1]) ? labelled[1].toUpperCase() : null;
+  const byFormat = number && /^(JJD|JVGL|00340)/.test(number) ? "dhl" : null;
+  return { carrier: byFormat ?? (word ? word[0] : "sonstige"), number };
+}
+
+async function recordShipment(
+  db: any, userId: string, orderId: string | null, label: string, text: string, subject: string,
+): Promise<string> {
+  const t = parseTracking(subject + "\n" + text);
+  const delivered = DELIVERED_RE.test(subject);
+  const status = delivered ? "zugestellt" : "unterwegs";
+  let q = db.from("shipments").select("id,status").eq("user_id", userId).eq("direction", "inbound").limit(1);
+  q = t.number ? q.eq("tracking_number", t.number) : (orderId ? q.eq("order_id", orderId) : null);
+  const { data: found } = q ? await q : { data: null };
+  const existing = found && found[0];
+  const now = new Date().toISOString();
+  if (existing) {
+    if (delivered && existing.status !== "zugestellt") {
+      await db.from("shipments").update({ status, delivered_at: isoDay(new Date()), updated_at: now }).eq("id", existing.id);
+      diag("shipment_delivered", { has_number: !!t.number, carrier: t.carrier });
+      return "shipment_delivered";
+    }
+    return "shipment_known";
+  }
+  const { error } = await db.from("shipments").insert({
+    user_id: userId, order_id: orderId, label: label.slice(0, 120), carrier: t.carrier,
+    tracking_number: t.number, direction: "inbound", status, source: "email",
+    delivered_at: delivered ? isoDay(new Date()) : null,
+  });
+  if (error) { diag("shipment_error", { msg: error.message }); return "shipment_error"; }
+  diag("shipment_created", { has_number: !!t.number, carrier: t.carrier, delivered });
+  return "shipment_created";
+}
 
 function detectShop(hint: string): { name: string; returnDays: number } {
   const hay = hint.toLowerCase();
@@ -238,7 +301,7 @@ async function findUser(db: any, emails: string[]): Promise<Match | null> {
 // Diagnose ohne personenbezogene Daten: nur Ereignis, Gründe, Zähler, Domains
 const domainOf = (addr: string) => (addr.split("@")[1] ?? "").toLowerCase();
 const diag = (event: string, data: Record<string, unknown> = {}) =>
-  console.log(JSON.stringify({ fn: "inbound-order", v: 13, event, ...data }));
+  console.log(JSON.stringify({ fn: "inbound-order", v: 14, event, ...data }));
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -331,10 +394,13 @@ Deno.serve(async (req: Request) => {
 
   // 4) Schon bekannt? Dann nicht doppelt anlegen; Versandmail verlängert nur die Frist.
   if (orderNumber) {
-    const { data: found } = await db.from("orders").select("id,return_deadline,order_date")
+    const { data: found } = await db.from("orders").select("id,return_deadline,order_date,product_name,shop")
       .eq("user_id", u.userId).eq("order_number", orderNumber).limit(1);
     const existing = found && found[0];
     if (existing) {
+      const shipment = isShipping
+        ? await recordShipment(db, u.userId, existing.id, `${existing.shop}: ${existing.product_name}`, text, subject)
+        : null;
       // Korrektur: echtes Bestelldatum gefunden, gespeichertes weicht ab (z. B. aus v9 falsch angelegt)
       if (!isShipping && dateSource !== "maildatum" && String(existing.order_date) !== isoDay(date)) {
         const { error } = await db.from("orders").update({
@@ -356,14 +422,16 @@ Deno.serve(async (req: Request) => {
           title: `Versand bei ${shop.name} erkannt`,
           body: `Rückgabefrist angepasst auf ${new Date(deadline).toLocaleDateString("de-DE")} (${shop.returnDays} Tage ab Versand angenommen).`,
         });
-        return json({ ok: true, kind: "deadline_updated", order_id: existing.id });
+        return json({ ok: true, kind: "deadline_updated", order_id: existing.id, shipment });
       }
-      return json({ ok: true, kind: "duplicate", order_id: existing.id });
+      return json({ ok: true, kind: "duplicate", order_id: existing.id, shipment });
     }
   }
 
   // 5) Neue Bestellung – nur, wenn die Rückgabefrist noch läuft (v13)
   if (expired) {
+    // Frist abgelaufen, aber das Paket kann trotzdem noch unterwegs sein
+    if (isShipping && !DELIVERED_RE.test(subject)) await recordShipment(db, u.userId, null, `Paket von ${shop.name}`, text, subject);
     diag("skipped_expired");
     return json({ ok: true, kind: "skipped_expired" }); // 200 → Abhol-Skript löscht die Mail
   }
@@ -383,6 +451,9 @@ Deno.serve(async (req: Request) => {
     status: expired ? "expired" : "active",
   }).select("id").single();
   if (error) return json({ error: error.message }, 500);
+  const shipment = isShipping
+    ? await recordShipment(db, u.userId, order.id, `${shop.name}: ${product}`, text, subject)
+    : null;
 
   await db.from("notifications").insert({
     user_id: u.userId,
@@ -396,5 +467,5 @@ Deno.serve(async (req: Request) => {
   await db.from("linked_accounts").update({ last_scan: new Date().toISOString() })
     .eq("user_id", u.userId).eq("provider", "forwarding");
 
-  return json({ ok: true, kind: "created", order_id: order.id });
+  return json({ ok: true, kind: "created", order_id: order.id, shipment });
 });

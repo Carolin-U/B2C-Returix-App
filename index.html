@@ -412,6 +412,10 @@
     }
     .modal input:focus, .modal select:focus, .modal textarea:focus { border-color: var(--ink); background: var(--white); }
     .modal-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 22px; }
+    .modal input[type="file"] { padding: 8px 10px; font-size: 12.5px; }
+    .file-hint { font-size: 11.5px; color: var(--muted-grey); margin-top: 4px; }
+    .file-current { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-bottom: 6px; }
+    .file-current span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
     /* Premium-Modal */
     .price-line { display: flex; align-items: baseline; justify-content: center; gap: 6px; margin: 14px 0 4px; }
@@ -933,6 +937,7 @@
     <p class="modal-sub">Kauf erfassen — Returix zählt Gewährleistung und Garantie rückwärts.</p>
     <form onsubmit="return saveWarranty(event)">
       <input type="hidden" id="w-id">
+      <input type="hidden" id="w-order-id">
       <label>Produkt</label>
       <input type="text" id="w-product" placeholder="z. B. Kaffeevollautomat DeLonghi" required>
       <div class="form-grid-2">
@@ -971,7 +976,11 @@
           <input type="number" id="w-mfr" placeholder="z. B. 36">
         </div>
       </div>
-      <label>Rechnung / Beleg (Notiz, optional)</label>
+      <label>Rechnung (PDF oder Foto, optional)</label>
+      <div id="w-file-current" class="file-current" style="display:none"></div>
+      <input type="file" id="w-file" accept="application/pdf,image/*">
+      <div class="file-hint">Max. 10 MB. Nur du kannst die Datei sehen.</div>
+      <label>Beleg-Notiz (optional)</label>
       <input type="text" id="w-invoice" placeholder="z. B. Rechnungs-Nr. oder Ablageort">
       <div class="modal-actions">
         <button type="button" class="btn-secondary" onclick="closeModal()">Abbrechen</button>
@@ -1973,6 +1982,9 @@ function renderOrders() {
       <td>${statusPill(o)}</td>
       <td style="white-space:nowrap">
         ${o.status === 'active' ? `<button class="btn-mini red" onclick="openReturnModal('${o.id}')">Retoure</button> <button class="btn-mini green" onclick="setOrderStatus('${o.id}','kept')">Behalten</button> ` : ''}
+        ${o.status !== 'returned' ? (state.warranties.some(w => w.order_id === o.id)
+          ? `<button class="btn-mini green" onclick="warrantyFromOrder('${o.id}')" title="Im Garantie-Tresor">Garantie ✓</button> `
+          : `<button class="btn-mini" onclick="warrantyFromOrder('${o.id}')" title="In den Garantie-Tresor übernehmen">Garantie sichern</button> `) : ''}
         <button class="btn-mini" onclick="editOrder('${o.id}')">Bearbeiten</button>
         <button class="btn-mini red" onclick="deleteOrder('${o.id}')">Löschen</button>
       </td>
@@ -1987,23 +1999,73 @@ function renderOrders() {
 }
 
 // ═══════════════ RENDER: GARANTIE-TRESOR ═══════════════
-function openWarrantyModal(w = null) {
+const INVOICE_BUCKET = 'invoices';
+const INVOICE_MAX_BYTES = 10 * 1024 * 1024;
+let warrantyFileRemoved = false;
+
+function guessCategory(text) {
+  const t = String(text || '').toLowerCase();
+  if (/mediamarkt|saturn|cyberport|notebooksbilliger|apple|samsung|iphone|laptop|notebook|handy|smartphone|tv|fernseh|kamera|kopfhörer|monitor|tablet|konsole/.test(t)) return 'elektronik';
+  if (/ikea|möbel|moebel|sofa|tisch|stuhl|schrank|regal|bett|matratze|home24|westwing/.test(t)) return 'moebel';
+  if (/zalando|about you|h&m|asos|bonprix|zara|schuh|jacke|mantel|hose|kleid|shirt/.test(t)) return 'fashion';
+  if (/kaffee|staubsauger|waschmaschine|kühlschrank|küche|mixer|wmf|tchibo/.test(t)) return 'haushalt';
+  return 'elektronik';
+}
+function renderWarrantyFileCurrent(w) {
+  const box = $('w-file-current');
+  if (w?.invoice_path && !warrantyFileRemoved) {
+    box.innerHTML = `<span>📎 ${esc(w.invoice_name || 'Rechnung')}</span>
+      <button type="button" class="btn-mini" onclick="openInvoice('${w.id}')">Ansehen</button>
+      <button type="button" class="btn-mini red" onclick="removeWarrantyFile()">Entfernen</button>`;
+    box.style.display = '';
+  } else { box.innerHTML = ''; box.style.display = 'none'; }
+}
+function removeWarrantyFile() { warrantyFileRemoved = true; renderWarrantyFileCurrent(null); }
+
+// w = vorhandener Eintrag (Bearbeiten), prefill = Werte für einen neuen Eintrag (z. B. aus einer Bestellung)
+function openWarrantyModal(w = null, prefill = null) {
   if (!isPremium()) { openPremiumModal(); return; }
+  const v = w || prefill || {};
+  warrantyFileRemoved = false;
   $('warranty-modal-title').textContent = w ? 'Garantie bearbeiten' : 'Garantie sichern';
   $('w-id').value = w?.id || '';
-  $('w-product').value = w?.product_name || '';
-  $('w-shop').value = w?.shop || '';
-  $('w-category').value = w?.category || 'elektronik';
-  $('w-date').value = w?.purchase_date || todayStr();
-  $('w-price').value = w?.price_eur ?? '';
-  $('w-months').value = w?.warranty_months ?? 24;
-  $('w-mfr').value = w?.manufacturer_warranty_months ?? '';
-  $('w-invoice').value = w?.invoice_ref || '';
+  $('w-order-id').value = v.order_id || '';
+  $('w-product').value = v.product_name || '';
+  $('w-shop').value = v.shop || '';
+  $('w-category').value = v.category || 'elektronik';
+  $('w-date').value = v.purchase_date || todayStr();
+  $('w-price').value = v.price_eur ?? '';
+  $('w-months').value = v.warranty_months ?? 24;
+  $('w-mfr').value = v.manufacturer_warranty_months ?? '';
+  $('w-invoice').value = v.invoice_ref || '';
+  $('w-file').value = '';
+  renderWarrantyFileCurrent(w);
   openModal('modal-warranty');
+}
+function warrantyFromOrder(orderId) {
+  const o = state.orders.find(x => x.id === orderId);
+  if (!o) return;
+  const existing = state.warranties.find(x => x.order_id === orderId);
+  if (existing) { openWarrantyModal(existing); return; }
+  openWarrantyModal(null, {
+    order_id: o.id, product_name: o.product_name, shop: o.shop, purchase_date: o.order_date,
+    price_eur: o.amount_eur, category: guessCategory(o.shop + ' ' + o.product_name),
+    invoice_ref: o.order_number ? 'Bestellnr. ' + o.order_number : '',
+  });
+}
+async function uploadInvoice(file) {
+  const ext = (file.name.match(/\.([a-z0-9]{1,5})$/i)?.[1] || 'pdf').toLowerCase();
+  const path = `${state.user.id}/${crypto.randomUUID()}.${ext}`;
+  const { error } = await db.storage.from(INVOICE_BUCKET).upload(path, file, { contentType: file.type || undefined, upsert: false });
+  if (error) throw error;
+  return path;
 }
 async function saveWarranty(e) {
   e.preventDefault();
   const id = $('w-id').value;
+  const prev = id ? state.warranties.find(x => x.id === id) : null;
+  const file = $('w-file').files[0] || null;
+  if (file && file.size > INVOICE_MAX_BYTES) { toast('Die Datei ist größer als 10 MB.'); return false; }
   const row = {
     user_id: state.user.id,
     product_name: $('w-product').value.trim(),
@@ -2014,19 +2076,41 @@ async function saveWarranty(e) {
     warranty_months: Number($('w-months').value) || 24,
     manufacturer_warranty_months: $('w-mfr').value ? Number($('w-mfr').value) : null,
     invoice_ref: $('w-invoice').value.trim() || null,
+    order_id: $('w-order-id').value || null,
     updated_at: new Date().toISOString(),
   };
+  const oldPath = prev?.invoice_path || null;
+  if (file) {
+    try { row.invoice_path = await uploadInvoice(file); row.invoice_name = file.name.slice(0, 200); }
+    catch (err) { toast('Upload fehlgeschlagen: ' + (err.message || err)); return false; }
+  } else if (warrantyFileRemoved) {
+    row.invoice_path = null; row.invoice_name = null;
+  }
   const q = id ? db.from('warranties').update(row).eq('id', id) : db.from('warranties').insert(row);
   const { error } = await q;
-  if (error) { toast('Fehler: ' + error.message); return false; }
+  if (error) {
+    if (row.invoice_path) await db.storage.from(INVOICE_BUCKET).remove([row.invoice_path]);
+    toast('Fehler: ' + error.message); return false;
+  }
+  if (oldPath && (file || warrantyFileRemoved)) await db.storage.from(INVOICE_BUCKET).remove([oldPath]);
   closeModal();
   toast('Im Garantie-Tresor gesichert.');
   await loadAll(); renderAll();
   return false;
 }
+async function openInvoice(id) {
+  const w = state.warranties.find(x => x.id === id);
+  if (!w?.invoice_path) return;
+  const win = window.open('', '_blank'); // vor dem await öffnen, sonst blockt der Popup-Blocker
+  const { data, error } = await db.storage.from(INVOICE_BUCKET).createSignedUrl(w.invoice_path, 120);
+  if (error || !data?.signedUrl) { if (win) win.close(); toast('Rechnung konnte nicht geöffnet werden.'); return; }
+  if (win) win.location = data.signedUrl; else location.href = data.signedUrl;
+}
 async function deleteWarranty(id) {
   if (!confirm('Eintrag wirklich löschen?')) return;
+  const w = state.warranties.find(x => x.id === id);
   await db.from('warranties').delete().eq('id', id);
+  if (w?.invoice_path) await db.storage.from(INVOICE_BUCKET).remove([w.invoice_path]);
   toast('Eintrag gelöscht.');
   await loadAll(); renderAll();
 }
@@ -2062,13 +2146,13 @@ function renderWarranties() {
       const gewEnd = addMonths(w.purchase_date, w.warranty_months);
       const mfrEnd = w.manufacturer_warranty_months ? addMonths(w.purchase_date, w.manufacturer_warranty_months) : null;
       return `<tr>
-        <td><strong style="font-weight:500">${esc(w.product_name)}</strong>${w.shop ? `<br><span style="font-size:11.5px;color:var(--muted-grey)">${esc(w.shop)}${w.invoice_ref ? ' · Beleg: ' + esc(w.invoice_ref) : ''}</span>` : (w.invoice_ref ? `<br><span style="font-size:11.5px;color:var(--muted-grey)">Beleg: ${esc(w.invoice_ref)}</span>` : '')}</td>
+        <td><strong style="font-weight:500">${esc(w.product_name)}</strong>${[w.shop ? esc(w.shop) : '', w.invoice_ref ? 'Beleg: ' + esc(w.invoice_ref) : ''].filter(Boolean).length ? `<br><span style="font-size:11.5px;color:var(--muted-grey)">${[w.shop ? esc(w.shop) : '', w.invoice_ref ? 'Beleg: ' + esc(w.invoice_ref) : ''].filter(Boolean).join(' · ')}</span>` : ''}</td>
         <td>${CATEGORY_NAMES[w.category] || esc(w.category)}</td>
         <td>${fmtDate(w.purchase_date)}</td>
         <td class="num">${fmtEur(w.price_eur)}</td>
         <td>${warrantyBadge(gewEnd)}</td>
         <td>${mfrEnd ? warrantyBadge(mfrEnd) : '<span style="color:var(--muted-grey)">—</span>'}</td>
-        <td style="white-space:nowrap"><button class="btn-mini" onclick="editWarranty('${w.id}')">Bearbeiten</button> <button class="btn-mini red" onclick="deleteWarranty('${w.id}')">Löschen</button></td>
+        <td style="white-space:nowrap">${w.invoice_path ? `<button class="btn-mini green" onclick="openInvoice('${w.id}')" title="${esc(w.invoice_name || 'Rechnung')}">Rechnung</button> ` : ''}<button class="btn-mini" onclick="editWarranty('${w.id}')">Bearbeiten</button> <button class="btn-mini red" onclick="deleteWarranty('${w.id}')">Löschen</button></td>
       </tr>`;
     }).join('')}</tbody></table></div></div>`;
 }
@@ -2135,7 +2219,7 @@ function renderShipments() {
     return `<div class="deadline-row">
       <div class="deadline-days ${st.cls}">${s.direction === 'outbound' ? '↑ Retoure' : '↓ Lieferung'}</div>
       <div class="deadline-main">
-        <div class="deadline-title">${esc(s.label)}</div>
+        <div class="deadline-title">${esc(s.label)}${s.source === 'email' ? ' <span class="status-pill off" style="font-size:10.5px;vertical-align:middle" title="Automatisch aus einer weitergeleiteten Versandmail erkannt">aus E-Mail</span>' : ''}</div>
         <div class="deadline-meta">${CARRIER_NAMES[s.carrier] || s.carrier}${s.tracking_number ? ' · ' + esc(s.tracking_number) : ''}${s.eta ? ' · voraussichtlich ' + fmtDate(s.eta) : ''}${s.delivered_at ? ' · zugestellt ' + fmtDate(s.delivered_at) : ''}</div>
       </div>
       <span class="status-pill ${st.cls}">${st.label}</span>
@@ -2153,7 +2237,7 @@ function renderShipments() {
     : `<div class="empty-state">
       <div class="empty-state-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M16.5 9.4L7.55 4.24"/><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><path d="M3.27 6.96L12 12.01l8.73-5.05"/><path d="M12 22.08V12"/></svg></div>
       <h3>Keine Sendungen</h3>
-      <p>Füge Lieferungen und Retouren-Pakete hinzu — alle Carrier in einer Übersicht.</p>
+      <p>Versandmails, die du an Returix weiterleitest, erscheinen hier automatisch mit Sendungsnummer. Du kannst Pakete auch selbst hinzufügen.</p>
       <button class="btn-inline" onclick="openShipmentModal()">+ Erste Sendung hinzufügen</button>
     </div>`;
 }
