@@ -24,7 +24,7 @@ const STAGES_PREMIUM = [7, 3, 1];
 const STAGES_FREE = [3];
 const MAX_DAYS = 7;
 
-const RESEND_KEY = Deno.env.get("RESEND_API_KEY") ?? "";
+const resendKey = () => Deno.env.get("RESEND_API_KEY") ?? "";
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
   auth: { persistSession: false },
 });
@@ -161,7 +161,7 @@ async function sendMail(to: string, mail: { subject: string; html: string; text:
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: {
-      "Authorization": `Bearer ${RESEND_KEY}`,
+      "Authorization": `Bearer ${resendKey()}`,
       "Content-Type": "application/json",
       "Idempotency-Key": idemKey,
     },
@@ -271,7 +271,7 @@ Deno.serve(async (req) => {
   const given = req.headers.get("x-reminder-secret") ?? "";
   if (!SECRET || !safeEqual(given, SECRET)) return new Response("Unauthorized", { status: 401 });
   const dryRun = url.searchParams.get("dry") === "1";
-  if (!dryRun && !RESEND_KEY) return new Response(JSON.stringify({ error: "RESEND_API_KEY fehlt" }), { status: 500 });
+  if (!dryRun && !resendKey()) return new Response(JSON.stringify({ error: "RESEND_API_KEY fehlt" }), { status: 500 });
 
   try {
     const result = await run(dryRun);
