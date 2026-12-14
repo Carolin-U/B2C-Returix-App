@@ -12,7 +12,7 @@
 // Abmelden: GET/POST ?unsubscribe=<user_id>&t=<hmac> → profiles.reminder_emails = false.
 //   GET leitet auf die App weiter, POST (One-Click aus dem Mailprogramm, RFC 8058) antwortet 200.
 //
-// Secrets: RESEND_API_KEY, REMINDER_SECRET (gleicher Wert wie Vault "reminder_secret").
+// Secrets: RESEND_API_KEY (Edge-Function-Secret); Cron-Secret kommt aus dem Vault ("reminder_secret").
 //   SUPABASE_URL und SUPABASE_SERVICE_ROLE_KEY stellt Supabase automatisch bereit.
 // verify_jwt = false (Aufruf per Cron-Secret bzw. signiertem Abmelde-Link).
 import { createClient } from "jsr:@supabase/supabase-js@2";
@@ -24,11 +24,20 @@ const STAGES_PREMIUM = [7, 3, 1];
 const STAGES_FREE = [3];
 const MAX_DAYS = 7;
 
-const SECRET = Deno.env.get("REMINDER_SECRET") ?? "";
 const RESEND_KEY = Deno.env.get("RESEND_API_KEY") ?? "";
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
   auth: { persistSession: false },
 });
+// Gemeinsames Secret mit dem Cron-Job: liegt nur im Vault ("reminder_secret"),
+// gelesen über die Funktion public.get_reminder_secret() (nur service_role).
+let SECRET = "";
+async function loadSecret(): Promise<string> {
+  if (SECRET) return SECRET;
+  const { data, error } = await db.rpc("get_reminder_secret");
+  if (error) console.error("secret:", error.message);
+  SECRET = typeof data === "string" ? data : "";
+  return SECRET;
+}
 const FN_URL = `${Deno.env.get("SUPABASE_URL")}/functions/v1/send-reminders`;
 
 // ── Hilfsfunktionen ──
@@ -255,6 +264,7 @@ async function run(dryRun: boolean) {
 
 Deno.serve(async (req) => {
   const url = new URL(req.url);
+  await loadSecret();
   if (url.searchParams.has("unsubscribe")) return handleUnsubscribe(req, url);
 
   if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });

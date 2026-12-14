@@ -5,7 +5,7 @@
 --
 -- Voraussetzungen (einmalig):
 --   * Edge-Function-Secret RESEND_API_KEY (Resend-API-Key mit Sendeberechtigung)
---   * Edge-Function-Secret REMINDER_SECRET und gleicher Wert im Supabase Vault als "reminder_secret"
+--   * "reminder_secret" im Vault wird unten automatisch erzeugt (Zufallswert)
 
 -- 1) Abmelde-Option im Profil (Standard: an)
 alter table public.profiles add column if not exists reminder_emails boolean not null default true;
@@ -23,7 +23,19 @@ create index if not exists reminder_log_user_idx on public.reminder_log (user_id
 -- Nur die Edge Function (Service-Role) liest/schreibt; für Nutzer unsichtbar.
 alter table public.reminder_log enable row level security;
 
--- 3) Täglicher Lauf um 06:00 UTC (= 07:00 Uhr MEZ / 08:00 Uhr MESZ)
+-- 3) Gemeinsames Secret für Cron-Aufruf und Abmelde-Links (nur im Vault)
+select vault.create_secret(encode(extensions.gen_random_bytes(32), 'hex'), 'reminder_secret',
+  'Returix: Cron-Aufruf send-reminders + Signatur der Abmelde-Links')
+where not exists (select 1 from vault.secrets where name = 'reminder_secret');
+
+create or replace function public.get_reminder_secret()
+returns text language sql security definer set search_path = '' as $f$
+  select decrypted_secret from vault.decrypted_secrets where name = 'reminder_secret' limit 1;
+$f$;
+revoke all on function public.get_reminder_secret() from public, anon, authenticated;
+grant execute on function public.get_reminder_secret() to service_role;
+
+-- 4) Täglicher Lauf um 06:00 UTC (= 07:00 Uhr MEZ / 08:00 Uhr MESZ)
 create extension if not exists pg_cron;
 create extension if not exists pg_net;
 
