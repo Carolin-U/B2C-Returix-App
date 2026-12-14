@@ -385,6 +385,10 @@
     }
     .settings-input:focus { border-color: var(--ink); background: var(--white); }
     .settings-inline { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .settings-toggle { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }
+    .settings-toggle input { width: 18px; height: 18px; margin-top: 1px; accent-color: var(--ink); flex-shrink: 0; cursor: pointer; }
+    .settings-toggle .settings-row-title, .settings-toggle .settings-row-desc { display: block; }
+    .settings-toggle .settings-row-desc { margin-bottom: 0; }
     .form-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 
     /* ── Modal ── */
@@ -793,6 +797,19 @@
           <div class="settings-row-title">Plan</div>
           <div class="settings-row-desc" id="profile-plan-desc">—</div>
           <button class="btn-secondary" id="profile-plan-btn" onclick="openPremiumModal()">Premium ansehen</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-label">Erinnerungen</div>
+        <div class="settings-row">
+          <label class="settings-toggle">
+            <input type="checkbox" id="profile-reminders" onchange="saveReminderSetting()">
+            <span>
+              <span class="settings-row-title">Erinnerung per Mail vor Fristablauf</span>
+              <span class="settings-row-desc" id="profile-reminders-desc">—</span>
+            </span>
+          </label>
         </div>
       </div>
 
@@ -2254,6 +2271,17 @@ function renderProfile() {
   $('fit-weight').value = state.profile?.weight_kg ?? '';
   $('fit-size').value = state.profile?.clothing_size ?? '';
   $('fit-shoe').value = state.profile?.shoe_size ?? '';
+  $('profile-reminders').checked = state.profile?.reminder_emails !== false;
+  $('profile-reminders-desc').textContent = isPremium()
+    ? 'Wir schreiben dir 7, 3 und 1 Tag bevor eine Rückgabefrist abläuft. Behaltene oder retournierte Bestellungen lösen keine Mail aus.'
+    : 'Wir schreiben dir 3 Tage bevor eine Rückgabefrist abläuft. Mit Premium zusätzlich 7 Tage und 1 Tag vorher.';
+}
+async function saveReminderSetting() {
+  const on = $('profile-reminders').checked;
+  const { error } = await db.from('profiles').update({ reminder_emails: on, updated_at: new Date().toISOString() }).eq('id', state.user.id);
+  if (error) { toast('Fehler: ' + error.message); $('profile-reminders').checked = !on; return; }
+  state.profile.reminder_emails = on;
+  toast(on ? 'Erinnerungen per Mail sind an.' : 'Erinnerungen per Mail sind aus.');
 }
 async function saveProfile() {
   const name = $('profile-name').value.trim();
@@ -2278,6 +2306,18 @@ async function saveFitProfile() {
 }
 
 // ═══════════════ INIT ═══════════════
+// Rückkehr vom Abmelde-Link in der Erinnerungsmail
+(() => {
+  const q = new URLSearchParams(location.search);
+  const v = q.get('erinnerungen');
+  if (!v) return;
+  setTimeout(() => toast(v === 'aus'
+    ? 'Du bekommst keine Erinnerungsmails mehr. Im Profil kannst du sie wieder einschalten.'
+    : 'Der Abmelde-Link war ungültig. Du kannst Erinnerungen im Profil ausschalten.'), 400);
+  q.delete('erinnerungen');
+  history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash);
+})();
+
 (async () => {
   const { data: { session } } = await db.auth.getSession();
   if (session?.user) { state.user = session.user; await enterApp(); }
