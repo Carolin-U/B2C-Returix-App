@@ -1351,31 +1351,31 @@ const PROVIDERS = {
       <li><b>„Weiterleitungsadresse hinzufügen"</b> → deine Returix-Adresse einfügen → Weiter → Fortfahren.</li>
       <li>Gmail schickt einen Bestätigungscode an Returix. <b>Wir zeigen ihn dir direkt hier an</b> — trag ihn in Gmail ein und klicke „Bestätigen". Die Option „Weiterleitung deaktivieren" bleibt aktiv, wir leiten gleich nur Bestellmails weiter.</li>
       <li>Oben in der Gmail-Suche auf das Filter-Symbol → bei <b>„Enthält die Wörter"</b> einfügen:${queryField(ORDER_QUERY)}</li>
-      <li><b>„Filter erstellen"</b> → Haken bei <b>„Weiterleiten an"</b> → deine Returix-Adresse wählen → „Filter erstellen". Fertig!</li>
+      <li><b>„Filter erstellen"</b> → Haken bei <b>„Weiterleiten an"</b> → deine Returix-Adresse wählen. Den Haken bei <b>„Filter auch auf … übereinstimmende Konversationen anwenden"</b> bitte <b>nicht</b> setzen → „Filter erstellen". Fertig!</li>
     </ol>
     <div id="gmail-code-box"></div>` },
   outlook: { label: 'Outlook / Hotmail', html: () => `
     <ol>
       <li>outlook.com öffnen → Zahnrad (Einstellungen) → <b>E-Mail</b> → <b>Regeln</b> → <b>„+ Neue Regel hinzufügen"</b>.</li>
       <li>Name: <b>Returix</b>. Bedingung <b>„Betreff enthält"</b> → nacheinander <b>Bestellung</b>, <b>Bestellbestätigung</b> und <b>Versandbestätigung</b> eintragen.</li>
-      <li>Aktion <b>„Weiterleiten an"</b> → deine Returix-Adresse → <b>Speichern</b>. Fertig!</li>
+      <li>Aktion <b>„Weiterleiten an"</b> → deine Returix-Adresse → <b>Speichern</b>. „Regel jetzt ausführen" bitte <b>nicht</b> anhaken. Fertig!</li>
     </ol>
     <p class="onb-note">Hinweis: Bei Firmen- oder Uni-Konten kann die automatische Weiterleitung vom Admin gesperrt sein — dann einfach einzelne Mails manuell weiterleiten.</p>` },
   gmx: { label: 'GMX / WEB.DE', html: () => `
     <ol>
       <li>Im Webmailer einloggen → <b>Einstellungen</b> (Zahnrad) → <b>„Filterregeln"</b> → <b>„Neue Filterregel erstellen"</b>.</li>
       <li>Bedingung: <b>„Betreff"</b> <b>„enthält"</b> → <b>Bestell</b> (erkennt Bestellung, Bestellbestätigung …).</li>
-      <li>Aktion: <b>„weiterleiten an"</b> → deine Returix-Adresse → <b>Speichern</b>. Fertig!</li>
+      <li>Aktion: <b>„weiterleiten an"</b> → deine Returix-Adresse → <b>Speichern</b>. Die Regel <b>nicht</b> auf bereits vorhandene E-Mails anwenden. Fertig!</li>
     </ol>` },
   icloud: { label: 'iCloud', html: () => `
     <ol>
       <li>icloud.com/mail öffnen → Zahnrad → <b>Einstellungen</b> → <b>Regeln</b> → <b>„Regel hinzufügen"</b>.</li>
       <li>Bedingung: <b>„Betreff enthält"</b> → <b>Bestell</b>.</li>
-      <li>Aktion: <b>„Weiterleiten an E-Mail-Adresse"</b> → deine Returix-Adresse → <b>Fertig</b>.</li>
+      <li>Aktion: <b>„Weiterleiten an E-Mail-Adresse"</b> → deine Returix-Adresse → <b>Fertig</b>. Falls iCloud fragt, ob die Regel auf den Posteingang angewendet werden soll: <b>nein</b>.</li>
     </ol>` },
   other: { label: 'Andere / manuell', html: () => `
     <ol>
-      <li>Öffne eine Bestellbestätigung in deinem Postfach und tippe auf <b>„Weiterleiten"</b>.</li>
+      <li>Öffne eine Bestellbestätigung, die du <b>noch zurückschicken könntest</b>, und tippe auf <b>„Weiterleiten"</b>.</li>
       <li>Als Empfänger deine Returix-Adresse eintragen → <b>Senden</b>. Returix erkennt Shop, Betrag und Rückgabefrist automatisch.</li>
       <li>Tipp: Speichere die Adresse als Kontakt <b>„Returix"</b> — dann geht's beim nächsten Mal mit zwei Klicks, auch am Handy.</li>
     </ol>
@@ -1426,6 +1426,7 @@ function onbGoto(step) {
       </div>
       ${aliasField()}
       <div class="onb-instructions">${PROVIDERS[onbProvider].html()}</div>
+      <p class="onb-note">Nur neue Bestellungen: Die Regel gilt ab jetzt, alte Mails bleiben, wo sie sind. Bestellungen, deren Rückgabefrist schon abgelaufen ist, übernimmt Returix nicht.</p>
       <div class="onb-actions-split">
         <button class="link-btn" onclick="onbGoto(4)">Später einrichten</button>
         <button class="btn-inline" onclick="markMailboxLinked(true)">Habe ich eingerichtet ✓</button>
