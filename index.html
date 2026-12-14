@@ -610,8 +610,8 @@
 
     <!-- Code-Eingabe nach Registrierung (OTP aus der Bestätigungs-Mail) -->
     <div id="otp-block" style="display:none">
-      <p class="otp-hint">Gib den 6-stelligen Code aus der E-Mail ein:</p>
-      <input type="text" id="otp-code" class="auth-input otp-input" placeholder="&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
+      <p class="otp-hint">Gib den Code aus der E-Mail ein:</p>
+      <input type="text" id="otp-code" class="auth-input otp-input" placeholder="&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;" inputmode="numeric" autocomplete="one-time-code" maxlength="12">
       <button class="btn-primary" onclick="verifyOtpCode()">Code bestätigen →</button>
       <p class="auth-alt"><button class="link-btn" onclick="resendCode()">Code erneut senden</button></p>
     </div>
@@ -1108,7 +1108,7 @@ async function handleAuth(e) {
       if (error) throw error;
       if (!data.session) {
         showOtpBlock(email);
-        authNotice('Fast geschafft! Wir haben dir eine E-Mail geschickt — gib den 6-stelligen Code hier ein (oder klick den Link in der Mail).');
+        authNotice('Fast geschafft! Wir haben dir eine E-Mail geschickt — gib den Code aus der Mail hier ein.');
       }
       // Bei deaktivierter Bestätigung: Session vorhanden → onAuthStateChange übernimmt
     } else {
@@ -1148,8 +1148,8 @@ function hideOtpBlock() {
   $('auth-forgot').style.display = state.authMode === 'signup' ? 'none' : 'block';
 }
 async function verifyOtpCode() {
-  const token = $('otp-code').value.trim();
-  if (token.length < 6) { authNotice('Bitte den 6-stelligen Code aus der E-Mail eingeben.', true); return; }
+  const token = $('otp-code').value.replace(/\D/g, '');
+  if (token.length < 6) { authNotice('Bitte den vollständigen Code aus der E-Mail eingeben.', true); return; }
   const { error } = await db.auth.verifyOtp({ email: pendingOtpEmail, token, type: 'signup' });
   if (error) {
     // Falls das Konto schon bestätigt wurde oder der Code als E-Mail-OTP zählt:
