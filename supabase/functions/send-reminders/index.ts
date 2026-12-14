@@ -118,10 +118,17 @@ function buildMail(p: Profile, items: { o: Order; d: number }[], unsubUrl: strin
   }).join("");
 
 
-  const html = `<!DOCTYPE html><html lang="de"><body style="margin:0;background:#F5F3EE;font-family:Roboto,Arial,sans-serif;color:#0E0E0C">
+  const heading = items.length === 1 ? "Deine Rückgabefrist läuft bald ab." : "Deine Rückgabefristen laufen bald ab.";
+  // Schriften: selbst gehostet auf app.returix.de (Apple Mail, iOS, Thunderbird laden sie; Gmail/Outlook nehmen Georgia/Arial)
+  const html = `<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+  <meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light">
+  <link rel="stylesheet" href="${APP_URL}/fonts/fonts.css">
+  <style>.serif{font-family:'Playfair Display',Georgia,'Times New Roman',serif!important;font-style:italic}</style></head>
+  <body style="margin:0;background:#F5F3EE;font-family:Roboto,'Helvetica Neue',Arial,sans-serif;color:#0E0E0C">
   <div style="max-width:560px;margin:0 auto;padding:28px 16px">
-    <div style="font-family:'Playfair Display',Georgia,serif;font-style:italic;font-size:24px;margin-bottom:18px">Returix</div>
+    <a href="${APP_URL}" style="display:inline-block;margin-bottom:18px"><img src="${APP_URL}/icons/mail-logo.png" width="119" height="40" alt="Returix" style="display:block;border:0;width:119px;height:40px"></a>
     <div style="background:#FFFFFF;border:1px solid #E8E5DE;border-radius:16px;padding:24px">
+      <h1 class="serif" style="font-family:'Playfair Display',Georgia,'Times New Roman',serif;font-style:italic;font-weight:400;font-size:26px;line-height:1.2;letter-spacing:-0.3px;margin:0 0 16px">${heading}</h1>
       <p style="font-size:15px;margin:0 0 6px">${hello}</p>
       <p style="font-size:15px;margin:0 0 14px">${intro}</p>
       <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse">${rows}</table>
