@@ -8,9 +8,8 @@
   <link rel="icon" href="/icons/favicon.svg" type="image/svg+xml">
   <link rel="icon" href="/icons/favicon-32.png" type="image/png" sizes="32x32">
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,500;1,400;1,500&family=Roboto:wght@300;400;500&display=swap" rel="stylesheet">
+  <!-- Schriften selbst gehostet: kein Abruf bei Google beim Seitenaufruf -->
+  <link href="/fonts/fonts.css" rel="stylesheet">
   <style>
     /* ═══════════════════════════════════════════
        RETURIX B2C — Designsystem (identisch zu Returix Business)
@@ -158,6 +157,22 @@
       cursor: pointer; text-decoration: underline; text-underline-offset: 3px; padding: 0;
     }
     .auth-privacy { font-size: 11px; color: var(--muted-grey); line-height: 1.6; margin-top: 18px; }
+    /* Beta-Hinweis & rechtliche Links */
+    .beta-bar {
+      background: var(--amber-l); color: var(--amber); border-bottom: 1px solid var(--amber-b);
+      font-size: 12px; line-height: 1.5; text-align: center; padding: 7px 16px;
+    }
+    .beta-bar b { font-weight: 500; }
+    .beta-bar a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+    .legal-links {
+      display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 18px;
+      font-size: 12px; color: var(--muted-grey); padding: 20px 16px 28px;
+    }
+    .legal-links a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+    .legal-links a:hover { color: var(--ink); }
+    .auth-legal { padding: 14px 0 0; }
+    .app-footer { margin-top: auto; border-top: 1px solid var(--stone); }
+    .auth-privacy a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 
     .auth-notice {
       background: var(--green-l); border: 1px solid var(--green-b);
@@ -562,6 +577,12 @@
   </style>
 </head>
 <body>
+<!-- ══════════════ BETA-HINWEIS ══════════════ -->
+<div class="beta-bar" role="note">
+  <b>Beta</b> · Returix ist noch in der Testphase. Es kann Fehler geben, und Funktionen können sich ändern.
+  <a href="mailto:mail@returix.de?subject=Returix%20Beta-Feedback">Feedback geben</a>
+</div>
+
 <!-- ══════════════ AUTH ══════════════ -->
 <div id="screen-auth" class="screen active">
   <div class="auth-box">
@@ -627,7 +648,12 @@
       <button type="submit" class="btn-primary" id="auth-submit">Anmelden →</button>
     </form>
     <p class="auth-alt" id="auth-forgot"><button class="link-btn" onclick="forgotPassword()">Passwort vergessen?</button></p>
-    <p class="auth-privacy">Deine Daten liegen verschlüsselt in deinem persönlichen Returix-Konto (EU-Server, Frankreich). Kein Verkauf, keine Weitergabe.</p>
+    <p class="auth-privacy">Deine Daten liegen verschlüsselt in deinem persönlichen Returix-Konto (EU-Server, Frankreich). Kein Verkauf, keine Weitergabe. Mit der Registrierung gilt unsere <a href="/datenschutz.html">Datenschutzerklärung</a>.</p>
+    <nav class="legal-links auth-legal" aria-label="Rechtliches">
+      <a href="/impressum.html">Impressum</a>
+      <a href="/datenschutz.html">Datenschutz</a>
+      <a href="mailto:mail@returix.de?subject=Returix%20Beta-Feedback">Feedback</a>
+    </nav>
   </div>
 </div>
 
@@ -807,8 +833,29 @@
           <button class="btn-danger" onclick="doLogout()">Abmelden</button>
         </div>
       </div>
+
+      <div class="card">
+        <div class="card-label">Beta-Feedback &amp; Datenschutz</div>
+        <div class="settings-row">
+          <div class="settings-row-desc">Returix ist in der Beta. Wenn etwas nicht klappt, eine Bestellung falsch erkannt wurde oder du eine Idee hast: schreib uns einfach. Dort kannst du auch die Löschung deines Kontos und aller Daten verlangen.</div>
+          <div style="margin-top:12px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+            <a class="btn-secondary" href="mailto:mail@returix.de?subject=Returix%20Beta-Feedback" style="text-decoration:none">Feedback senden</a>
+            <a class="link-btn" href="/datenschutz.html">Datenschutzerklärung</a>
+            <a class="link-btn" href="/impressum.html">Impressum</a>
+          </div>
+        </div>
+      </div>
     </div>
   </section>
+
+  <footer class="app-footer">
+    <nav class="legal-links" aria-label="Rechtliches">
+      <span>© 2026 Returix · Beta</span>
+      <a href="/impressum.html">Impressum</a>
+      <a href="/datenschutz.html">Datenschutz</a>
+      <a href="mailto:mail@returix.de?subject=Returix%20Beta-Feedback">Feedback</a>
+    </nav>
+  </footer>
 </div>
 
 <!-- ══════════════ MODALS ══════════════ -->
@@ -1012,7 +1059,8 @@
 
 <div id="toast"></div>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<!-- supabase-js selbst gehostet (v2.120.0), kein Abruf über ein fremdes CDN -->
+<script src="/vendor/supabase-js-2.120.0.umd.js"></script>
 <script>
 /* ═══════════════════════════════════════════
    RETURIX B2C — App-Logik
