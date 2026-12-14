@@ -1088,6 +1088,13 @@ function setAuthMode(mode) {
   $('auth-password').autocomplete = mode === 'signup' ? 'new-password' : 'current-password';
   authNotice('');
 }
+function switchToLoginExisting(email) {
+  setAuthMode('login');
+  $('auth-email').value = email;
+  $('auth-password').value = '';
+  $('auth-password').focus();
+  authNotice('Diese E-Mail ist schon vergeben. Melde dich mit deinem Passwort an — oder klick unten auf „Passwort vergessen?“.', true);
+}
 function authNotice(msg, isError = false) {
   const n = $('auth-notice');
   n.textContent = msg;
@@ -1106,6 +1113,11 @@ async function handleAuth(e) {
       const redirectTo = window.location.origin.startsWith('http') ? window.location.origin + window.location.pathname : undefined;
       const { data, error } = await db.auth.signUp({ email, password, options: { data: { name }, emailRedirectTo: redirectTo } });
       if (error) throw error;
+      // Adresse schon bestätigt registriert: Supabase meldet keinen Fehler, liefert aber keine Identität und schickt keinen Code
+      if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        switchToLoginExisting(email);
+        return false;
+      }
       if (!data.session) {
         showOtpBlock(email);
         authNotice('Fast geschafft! Wir haben dir eine E-Mail geschickt — gib den Code aus der Mail hier ein.');
@@ -1126,7 +1138,7 @@ async function handleAuth(e) {
       msg = 'Bitte bestätige zuerst deine E-Mail-Adresse — gib den Code aus der Mail ein.';
       showOtpBlock(email);
     } else if (/invalid/i.test(err.message)) msg = 'E-Mail oder Passwort ist falsch.';
-    else if (/already registered/i.test(err.message)) msg = 'Diese E-Mail ist bereits registriert — melde dich an.';
+    else if (/already registered|already exists/i.test(err.message)) { switchToLoginExisting(email); return false; }
     authNotice(msg, true);
   } finally {
     btn.disabled = false;
