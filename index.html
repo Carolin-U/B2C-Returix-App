@@ -1290,14 +1290,25 @@ db.auth.onAuthStateChange(async (event, session) => {
   }
   if (session?.user) {
     state.user = session.user;
-    await enterApp();
+    // Supabase-Aufrufe nicht direkt im Auth-Callback abwarten (Auth-Lock), sondern danach starten.
+    setTimeout(() => enterApp(), 0);
   } else if (event === 'SIGNED_OUT') {
     showScreen('auth');
   }
 });
 
 // ═══════════════ DATEN LADEN ═══════════════
-async function enterApp() {
+// Login, Seitenstart und Auth-Events rufen enterApp teils gleichzeitig auf.
+// Pro Nutzer läuft es nur einmal, sonst überholen sich Profil-Laden und Alias-Vergabe.
+let enterAppRun = null;
+function enterApp() {
+  const uid = state.user?.id;
+  if (enterAppRun && enterAppRun.uid === uid) return enterAppRun.promise;
+  const promise = enterAppOnce().catch(e => { enterAppRun = null; console.error(e); });
+  enterAppRun = { uid, promise };
+  return promise;
+}
+async function enterAppOnce() {
   showScreen('app');
   $('user-badge').textContent = state.user.email;
   await loadProfile();
@@ -1311,13 +1322,19 @@ async function enterApp() {
 const FORWARD_DOMAIN = 'in.returix.de';
 const ob = () => state.profile?.onboarding || {};
 
+// Die Adresse wird nur vergeben, solange in der Datenbank noch keine steht (.is(null)).
+// So kann ein unvollständig geladenes Profil eine bestehende Adresse nie überschreiben.
 async function ensureAlias() {
-  if (state.profile?.forward_alias) return;
+  if (!state.profile?.id || state.profile.forward_alias) return;
   for (let i = 0; i < 3; i++) {
     const alias = Array.from(crypto.getRandomValues(new Uint8Array(6)), b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
-    const { error } = await db.from('profiles').update({ forward_alias: alias }).eq('id', state.user.id);
-    if (!error) { state.profile.forward_alias = alias; return; }
+    const { data, error } = await db.from('profiles').update({ forward_alias: alias })
+      .eq('id', state.user.id).is('forward_alias', null).select('forward_alias');
+    if (!error && data?.length) { state.profile.forward_alias = data[0].forward_alias; return; }
+    if (!error) break; // schon gesetzt (z. B. von einem anderen Tab) → unten neu lesen
   }
+  const { data } = await db.from('profiles').select('forward_alias').eq('id', state.user.id).maybeSingle();
+  if (data?.forward_alias) state.profile.forward_alias = data.forward_alias;
 }
 const aliasAddress = () => state.profile?.forward_alias ? `${state.profile.forward_alias}@${FORWARD_DOMAIN}` : '—';
 
@@ -1570,12 +1587,16 @@ function renderChecklist() {
   </div>`;
 }
 async function loadProfile() {
-  let { data } = await db.from('profiles').select('*').eq('id', state.user.id).maybeSingle();
+  const sel = () => db.from('profiles').select('*').eq('id', state.user.id).maybeSingle();
+  let { data } = await sel();
   if (!data) {
     const name = state.user.user_metadata?.name || '';
     const ins = await db.from('profiles').insert({ id: state.user.id, email: state.user.email, name }).select().single();
     data = ins.data;
+    // 409 = Profil existiert doch schon (erste Abfrage kam leer zurück) → noch einmal lesen
+    if (!data) ({ data } = await sel());
   }
+  // Ohne echtes Profil (ohne id) wird keine Weiterleitungsadresse vergeben, siehe ensureAlias
   state.profile = data || { plan: 'free' };
 }
 async function loadAll() {

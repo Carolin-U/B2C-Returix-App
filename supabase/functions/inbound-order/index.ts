@@ -217,7 +217,12 @@ type Match = { userId: string; matched: string; via: "alias" | "email" };
 // deno-lint-ignore no-explicit-any
 async function findUserByAlias(db: any, alias: string | null, candidates: string[]): Promise<Match | null> {
   if (!alias) return null;
-  const { data, error } = await db.from("profiles").select("id").eq("forward_alias", alias).limit(1);
+  let { data, error } = await db.from("profiles").select("id").eq("forward_alias", alias).limit(1);
+  if (!error && (!data || !data.length)) {
+    // v15: frühere Adressen einer Person bleiben gültig (Tabelle profile_aliases)
+    const old = await db.from("profile_aliases").select("user_id").eq("alias", alias).limit(1);
+    if (!old.error && old.data?.length) data = [{ id: old.data[0].user_id }];
+  }
   if (error || !data || !data.length) return null;
   // Aus welchem Postfach kam die Mail? Erste private Adresse unter den Kandidaten, sonst der Alias selbst.
   const mailbox = candidates.find((c) => isPersonal(c.split("@")[1] ?? "") && !c.endsWith("@returix.de") && !c.endsWith("@" + ALIAS_DOMAIN));
@@ -238,7 +243,7 @@ async function findUser(db: any, emails: string[]): Promise<Match | null> {
 // Diagnose ohne personenbezogene Daten: nur Ereignis, Gründe, Zähler, Domains
 const domainOf = (addr: string) => (addr.split("@")[1] ?? "").toLowerCase();
 const diag = (event: string, data: Record<string, unknown> = {}) =>
-  console.log(JSON.stringify({ fn: "inbound-order", v: 13, event, ...data }));
+  console.log(JSON.stringify({ fn: "inbound-order", v: 15, event, ...data }));
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
