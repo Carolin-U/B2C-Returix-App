@@ -1,4 +1,8 @@
-// Returix — Inbound-Order v12 (Strato-Variante)
+// Returix — Inbound-Order v13 (Strato-Variante)
+// Neu in v13: Neue Bestellungen mit bereits abgelaufener Rückgabefrist werden NICHT mehr angelegt
+//   (nur aktive Bestellungen zählen; alte Mails, die z. B. durch einen Filter nachträglich weitergeleitet
+//   werden, landen nicht im Dashboard). Bereits bekannte Bestellungen werden weiter aktualisiert.
+// Bisher (v12):
 // Neu in v12: Persönliche Weiterleitungs-Adressen <alias>@in.returix.de.
 //   Das Abhol-Skript (V5) schickt den Alias mit ("alias"). Die Zuordnung läuft dann zuerst über
 //   profiles.forward_alias – eindeutig, egal aus wie vielen Postfächern eine Person weiterleitet.
@@ -171,7 +175,7 @@ function isGmailForwardingMail(from: string, subject: string): boolean {
 // Text vereinfachen: HTML-Tags und Entities raus, unsichtbare Zeichen raus, Links ausblenden
 function plain(s: string): string {
   return s.replace(/<[^>]+>/g, " ").replace(/&nbsp;|&#160;/gi, " ").replace(/&[a-z#0-9]+;/gi, " ")
-    .replace(/[­​-‍⁠﻿]/g, "").replace(/https?:\/\/\S+/gi, " ")
+    .replace(/[\u00ad\u200b-\u200d\u2060\ufeff]/g, "").replace(/https?:\/\/\S+/gi, " ")
     .replace(/\s+/g, " ");
 }
 
@@ -234,7 +238,7 @@ async function findUser(db: any, emails: string[]): Promise<Match | null> {
 // Diagnose ohne personenbezogene Daten: nur Ereignis, Gründe, Zähler, Domains
 const domainOf = (addr: string) => (addr.split("@")[1] ?? "").toLowerCase();
 const diag = (event: string, data: Record<string, unknown> = {}) =>
-  console.log(JSON.stringify({ fn: "inbound-order", v: 12, event, ...data }));
+  console.log(JSON.stringify({ fn: "inbound-order", v: 13, event, ...data }));
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -358,7 +362,11 @@ Deno.serve(async (req: Request) => {
     }
   }
 
-  // 5) Neue Bestellung
+  // 5) Neue Bestellung – nur, wenn die Rückgabefrist noch läuft (v13)
+  if (expired) {
+    diag("skipped_expired");
+    return json({ ok: true, kind: "skipped_expired" }); // 200 → Abhol-Skript löscht die Mail
+  }
   const product = subject.replace(/^((re|aw|fwd?|wg):\s*)+/i, "")
     .replace(/bestellbestätigung|versandbestätigung|ihre bestellung|deine bestellung|order confirmation/gi, "")
     .replace(/[-–—:|]+/g, " ").trim().slice(0, 120) || `Bestellung bei ${shop.name}`;
