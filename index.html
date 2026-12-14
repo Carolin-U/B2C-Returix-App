@@ -470,6 +470,43 @@
     .copy-field code { flex: 1; font-size: 14px; font-weight: 500; letter-spacing: 0.02em; overflow: hidden; text-overflow: ellipsis; text-align: left; }
     .onb-instructions { text-align: left; background: var(--cream); border-radius: var(--r-md); padding: 14px 16px; margin: 12px 0; }
     .onb-instructions li { font-size: 12.5px; color: var(--warm-grey); margin: 6px 0 6px 18px; }
+    /* Onboarding-Fenster nach der Registrierung */
+    .modal.onb-modal { max-width: 520px; position: relative; }
+    .onb-close {
+      position: absolute; top: 14px; right: 14px; width: 30px; height: 30px; border-radius: 50%;
+      border: none; background: transparent; color: var(--muted-grey); font-size: 20px; line-height: 1;
+      cursor: pointer; display: flex; align-items: center; justify-content: center;
+    }
+    .onb-close:hover { background: var(--cream); color: var(--ink); }
+    .onb-eyebrow { font-size: 10px; font-weight: 500; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted-grey); margin-bottom: 6px; }
+    .onb-list { text-align: left; margin: 4px 0 6px; }
+    .onb-row { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--stone); }
+    .onb-row:last-child { border-bottom: none; }
+    .onb-row-ico {
+      flex: 0 0 32px; height: 32px; border-radius: 50%; background: var(--green-l); color: var(--green);
+      display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 500;
+    }
+    .onb-row-title { font-size: 13.5px; font-weight: 500; }
+    .onb-row-desc { font-size: 12.5px; color: var(--warm-grey); font-weight: 300; line-height: 1.5; }
+    .onb-note { font-size: 11.5px; color: var(--muted-grey); line-height: 1.55; margin-top: 8px; }
+    .prov-tabs { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin: 4px 0 12px; }
+    .prov-tab {
+      background: var(--white); border: 1px solid var(--stone-dark); border-radius: 99px; padding: 6px 13px;
+      font-family: var(--font-sans); font-size: 12px; font-weight: 500; color: var(--warm-grey); cursor: pointer;
+    }
+    .prov-tab:hover { border-color: var(--ink); color: var(--ink); }
+    .prov-tab.active { background: var(--ink); border-color: var(--ink); color: var(--cream); }
+    .onb-instructions ol { counter-reset: none; }
+    .onb-instructions li b { color: var(--ink); font-weight: 500; }
+    .onb-query {
+      display: flex; align-items: center; gap: 8px; background: var(--white); border: 1px solid var(--stone-dark);
+      border-radius: var(--r-sm); padding: 7px 10px; margin: 6px 0 2px;
+    }
+    .onb-query code { flex: 1; font-size: 11.5px; color: var(--ink); word-break: break-word; }
+    .gmail-code { background: var(--green-l); border: 1px solid var(--green-b); border-radius: var(--r-md); padding: 12px 14px; margin: 10px 0; text-align: left; font-size: 12.5px; color: var(--green); }
+    .gmail-code.waiting { background: var(--amber-l); border-color: var(--amber-b); color: var(--amber); }
+    .gmail-code strong { font-size: 20px; letter-spacing: 0.08em; font-variant-numeric: tabular-nums; display: block; margin-top: 4px; color: var(--ink); }
+    .onb-actions-split { display: flex; gap: 10px; justify-content: space-between; align-items: center; margin-top: 22px; flex-wrap: wrap; }
     .beta-pill {
       display: inline-block; font-size: 9px; font-weight: 500; letter-spacing: 0.1em; text-transform: uppercase;
       background: var(--amber-l); color: var(--amber); border-radius: 99px; padding: 2px 9px; vertical-align: 2px;
@@ -573,8 +610,8 @@
 
     <!-- Code-Eingabe nach Registrierung (OTP aus der Bestätigungs-Mail) -->
     <div id="otp-block" style="display:none">
-      <p class="otp-hint">Gib den 6-stelligen Code aus der E-Mail ein:</p>
-      <input type="text" id="otp-code" class="auth-input otp-input" placeholder="&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
+      <p class="otp-hint">Gib den Code aus der E-Mail ein:</p>
+      <input type="text" id="otp-code" class="auth-input otp-input" placeholder="&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;" inputmode="numeric" autocomplete="one-time-code" maxlength="12">
       <button class="btn-primary" onclick="verifyOtpCode()">Code bestätigen →</button>
       <p class="auth-alt"><button class="link-btn" onclick="resendCode()">Code erneut senden</button></p>
     </div>
@@ -738,15 +775,9 @@
             <button class="btn-mini" onclick="copyAlias()">Kopieren</button>
           </div>
           <div id="mailbox-status"></div>
-          <div style="margin-top:10px">
-            <button class="link-btn" onclick="toggleInstructions()">Anleitung für Gmail anzeigen</button>
-          </div>
-          <div class="onb-instructions" id="gmail-instructions" style="display:none">
-            <ol>
-              <li>Gmail öffnen → Zahnrad → „Alle Einstellungen aufrufen" → Tab „Weiterleitung &amp; POP/IMAP" → Weiterleitungs-Adresse hinzufügen (deine Returix-Adresse oben).</li>
-              <li>Tab „Filter &amp; blockierte Adressen" → „Neuen Filter erstellen" → bei „Von": <em>zalando.de OR amazon.de OR otto.de OR aboutyou.de</em> → „Filter erstellen".</li>
-              <li>Haken bei „Weiterleiten an" → deine Returix-Adresse wählen → Filter speichern. Fertig — ab jetzt landet jede Bestellung automatisch in Returix.</li>
-            </ol>
+          <div style="margin-top:12px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+            <button class="btn-secondary" onclick="openSetupGuide(1)">Anleitung öffnen</button>
+            <button class="link-btn" onclick="openSetupGuide(3)">Direkt zur Einrichtung (Gmail, Outlook, GMX, iCloud …)</button>
           </div>
         </div>
       </div>
@@ -777,7 +808,7 @@
 </div>
 
 <!-- ══════════════ MODALS ══════════════ -->
-<div class="modal-overlay" id="modal-overlay" onclick="if(event.target===this) closeModal()">
+<div class="modal-overlay" id="modal-overlay" onclick="if(event.target===this) { onboardingOpen() ? skipOnboarding() : closeModal(); }">
 
   <!-- Bestellung -->
   <div class="modal" id="modal-order" style="display:none">
@@ -967,7 +998,8 @@
 
 
   <!-- Onboarding-Wizard -->
-  <div class="modal" id="modal-onboarding" style="display:none;text-align:center">
+  <div class="modal onb-modal" id="modal-onboarding" style="display:none;text-align:center" role="dialog" aria-modal="true" aria-label="Willkommen bei Returix">
+    <button class="onb-close" onclick="skipOnboarding()" aria-label="Überspringen" title="Überspringen">×</button>
     <div class="onb-dots" id="onb-dots"></div>
     <div id="onb-body"></div>
   </div>
@@ -1057,6 +1089,13 @@ function setAuthMode(mode) {
   $('auth-password').autocomplete = mode === 'signup' ? 'new-password' : 'current-password';
   authNotice('');
 }
+function switchToLoginExisting(email) {
+  setAuthMode('login');
+  $('auth-email').value = email;
+  $('auth-password').value = '';
+  $('auth-password').focus();
+  authNotice('Diese E-Mail ist schon vergeben. Melde dich mit deinem Passwort an — oder klick unten auf „Passwort vergessen?“.', true);
+}
 function authNotice(msg, isError = false) {
   const n = $('auth-notice');
   n.textContent = msg;
@@ -1075,9 +1114,14 @@ async function handleAuth(e) {
       const redirectTo = window.location.origin.startsWith('http') ? window.location.origin + window.location.pathname : undefined;
       const { data, error } = await db.auth.signUp({ email, password, options: { data: { name }, emailRedirectTo: redirectTo } });
       if (error) throw error;
+      // Adresse schon bestätigt registriert: Supabase meldet keinen Fehler, liefert aber keine Identität und schickt keinen Code
+      if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        switchToLoginExisting(email);
+        return false;
+      }
       if (!data.session) {
         showOtpBlock(email);
-        authNotice('Fast geschafft! Wir haben dir eine E-Mail geschickt — gib den 6-stelligen Code hier ein (oder klick den Link in der Mail).');
+        authNotice('Fast geschafft! Wir haben dir eine E-Mail geschickt — gib den Code aus der Mail hier ein.');
       }
       // Bei deaktivierter Bestätigung: Session vorhanden → onAuthStateChange übernimmt
     } else {
@@ -1086,11 +1130,16 @@ async function handleAuth(e) {
     }
   } catch (err) {
     let msg = err.message;
-    if (/confirm/i.test(err.message)) {
+    if (/sending|smtp|unexpected_failure/i.test(err.message) || err.status === 500) {
+      // Versand der Bestätigungsmail fehlgeschlagen → kein Code unterwegs, Konto wurde nicht angelegt
+      msg = 'Die Bestätigungs-Mail konnte gerade nicht verschickt werden. Bitte versuch es in ein paar Minuten noch einmal.';
+    } else if (/rate limit|security purposes/i.test(err.message)) {
+      msg = 'Zu viele Versuche — bitte warte kurz und versuch es dann erneut.';
+    } else if (/not confirmed|confirm your email/i.test(err.message)) {
       msg = 'Bitte bestätige zuerst deine E-Mail-Adresse — gib den Code aus der Mail ein.';
       showOtpBlock(email);
     } else if (/invalid/i.test(err.message)) msg = 'E-Mail oder Passwort ist falsch.';
-    else if (/already registered/i.test(err.message)) msg = 'Diese E-Mail ist bereits registriert — melde dich an.';
+    else if (/already registered|already exists/i.test(err.message)) { switchToLoginExisting(email); return false; }
     authNotice(msg, true);
   } finally {
     btn.disabled = false;
@@ -1112,8 +1161,8 @@ function hideOtpBlock() {
   $('auth-forgot').style.display = state.authMode === 'signup' ? 'none' : 'block';
 }
 async function verifyOtpCode() {
-  const token = $('otp-code').value.trim();
-  if (token.length < 6) { authNotice('Bitte den 6-stelligen Code aus der E-Mail eingeben.', true); return; }
+  const token = $('otp-code').value.replace(/\D/g, '');
+  if (token.length < 6) { authNotice('Bitte den vollständigen Code aus der E-Mail eingeben.', true); return; }
   const { error } = await db.auth.verifyOtp({ email: pendingOtpEmail, token, type: 'signup' });
   if (error) {
     // Falls das Konto schon bestätigt wurde oder der Code als E-Mail-OTP zählt:
@@ -1125,10 +1174,23 @@ async function verifyOtpCode() {
   toast('E-Mail bestätigt — willkommen bei Returix!');
   // Session ist jetzt aktiv → onAuthStateChange öffnet die App
 }
+let resendLockedUntil = 0;
 async function resendCode() {
   if (!pendingOtpEmail) return;
+  const wait = Math.ceil((resendLockedUntil - Date.now()) / 1000);
+  if (wait > 0) { authNotice(`Bitte warte noch ${wait} Sekunden, bevor du einen neuen Code anforderst.`, true); return; }
   const { error } = await db.auth.resend({ type: 'signup', email: pendingOtpEmail });
-  authNotice(error ? error.message : 'Neuer Code ist unterwegs — schau in dein Postfach.', !!error);
+  if (error) {
+    const s = String(error.message).match(/after (\d+) seconds/);
+    if (s) { resendLockedUntil = Date.now() + Number(s[1]) * 1000; authNotice(`Bitte warte noch ${s[1]} Sekunden, bevor du einen neuen Code anforderst.`, true); return; }
+    authNotice(/sending|smtp/i.test(error.message) || error.status === 500
+      ? 'Der neue Code konnte gerade nicht verschickt werden. Bitte versuch es in ein paar Minuten noch einmal.'
+      : 'Neuer Code konnte nicht angefordert werden: ' + error.message, true);
+    return;
+  }
+  resendLockedUntil = Date.now() + 60000;
+  $('otp-code').value = '';
+  authNotice('Neuer Code ist unterwegs — der alte Code ist damit ungültig. Schau auch im Spam-Ordner nach.');
 }
 
 async function forgotPassword() {
@@ -1198,16 +1260,12 @@ async function saveOnboarding(patch) {
 function copyAlias() {
   navigator.clipboard?.writeText(aliasAddress()).then(() => toast('Adresse kopiert.'), () => toast('Kopieren nicht möglich — bitte markieren und kopieren.'));
 }
-function toggleInstructions() {
-  const el = $('gmail-instructions');
-  el.style.display = el.style.display === 'none' ? 'block' : 'none';
-}
 async function markMailboxLinked(fromWizard) {
   if (!ob().mailbox) await db.from('linked_accounts').insert({ user_id: state.user.id, email: aliasAddress(), provider: 'forwarding' });
   await saveOnboarding({ mailbox: true });
-  toast('Postfach-Anbindung vermerkt — der Import startet, sobald der Empfang freigeschaltet ist.');
+  toast('Weiterleitung vermerkt — neue Bestellmails erscheinen automatisch in Returix.');
   renderAll();
-  if (fromWizard) onbGoto(2);
+  if (fromWizard) onbGoto(4);
 }
 
 // Checklisten-Status (abgeleitet + gespeichert)
@@ -1219,8 +1277,14 @@ function checklistState() {
   };
 }
 
-// ── Wizard ──
+// ── Onboarding-Fenster (erscheint einmalig nach der Registrierung) ──
+// Status in profiles.onboarding: dismissed = übersprungen/abgeschlossen → nie wieder automatisch.
 let onbStep = 1;
+let onbProvider = 'gmail';
+let onbPoll = null;
+const ONB_STEPS = 4;
+const ORDER_QUERY = 'subject:(Bestellung OR Bestellbestätigung OR Auftragsbestätigung OR Versandbestätigung OR "order confirmation")';
+
 function maybeShowOnboarding() {
   if (ob().done || ob().dismissed) return;
   const c = checklistState();
@@ -1228,53 +1292,184 @@ function maybeShowOnboarding() {
   onbGoto(1);
   openModal('modal-onboarding');
 }
-function onbGoto(step) {
-  onbStep = step;
-  $('onb-dots').innerHTML = [1, 2, 3].map(i => `<div class="onb-dot ${i === step ? 'active' : ''}"></div>`).join('');
-  const bodies = {
-    1: `
-      <div class="onb-illu"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M22 7l-10 6L2 7"/></svg></div>
-      <h3>Willkommen bei Returix!</h3>
-      <p class="modal-sub">Schritt 1: Verbinde dein Postfach — dann erfasst Returix Bestellungen und Rückgabefristen automatisch. <span class="beta-pill">Beta</span></p>
-      <p style="font-size:12.5px;color:var(--warm-grey)">Deine persönliche Weiterleitungs-Adresse:</p>
-      <div class="copy-field"><code>${esc(aliasAddress())}</code><button class="btn-mini" onclick="copyAlias()">Kopieren</button></div>
-      <div class="onb-instructions">
-        <ol>
-          <li>In Gmail: Einstellungen → „Weiterleitung" → diese Adresse hinzufügen.</li>
-          <li>Filter erstellen: „Von: zalando.de OR amazon.de OR otto.de" → „Weiterleiten an" diese Adresse.</li>
-          <li>Fertig — neue Bestellungen erscheinen automatisch im Dashboard.</li>
-        </ol>
-      </div>
-      <div class="modal-actions" style="justify-content:center">
-        <button class="btn-secondary" onclick="onbGoto(2)">Später einrichten</button>
-        <button class="btn-inline" onclick="markMailboxLinked(true)">Habe ich eingerichtet ✓</button>
-      </div>`,
-    2: `
-      <div class="onb-illu"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg></div>
-      <h3>Deine erste Frist</h3>
-      <p class="modal-sub">Schritt 2: Erfasse eine aktuelle Bestellung — du siehst sofort, wie Returix die Rückgabefrist für dich mitzählt.</p>
-      <div class="modal-actions" style="justify-content:center">
-        <button class="btn-secondary" onclick="onbGoto(3)">Überspringen</button>
-        <button class="btn-inline" onclick="closeModal(); openOrderModal()">+ Bestellung erfassen</button>
-      </div>
-      <p style="font-size:11.5px;color:var(--muted-grey);margin-top:10px">Tipp: Nimm die letzte Bestellbestätigung aus deinem Postfach.</p>`,
-    3: `
-      <div class="onb-illu"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg></div>
-      <h3>Dein Fit-Profil</h3>
-      <p class="modal-sub">Schritt 3: Hinterlege Größe und Konfektion — die Basis für persönliche Passform-Empfehlungen, damit Fehlkäufe gar nicht erst passieren.</p>
-      <div class="modal-actions" style="justify-content:center">
-        <button class="btn-secondary" onclick="finishOnboarding(false)">Später</button>
-        <button class="btn-inline" onclick="finishOnboarding(true)">Zum Fit-Profil →</button>
-      </div>`,
-  };
-  $('onb-body').innerHTML = bodies[step];
+// Später erneut öffnen (Profil / Checkliste) — direkt bei der Postfach-Einrichtung
+function openSetupGuide(step = 3) {
+  onbGoto(step);
+  openModal('modal-onboarding');
 }
-async function finishOnboarding(goToProfile) {
+function onboardingOpen() {
+  return $('modal-overlay').classList.contains('show') && $('modal-onboarding').style.display !== 'none';
+}
+async function skipOnboarding() {
+  stopGmailPoll();
+  closeModal();
+  if (!ob().dismissed) await saveOnboarding({ dismissed: true });
+}
+async function finishOnboarding(next) {
+  stopGmailPoll();
   await saveOnboarding({ dismissed: true });
   closeModal();
-  if (goToProfile) { showView('profil'); $('fit-height')?.focus(); }
+  if (next === 'order') openOrderModal();
+  if (next === 'profile') { showView('profil'); $('fit-height')?.focus(); }
   renderAll();
 }
+function copyText(t) {
+  navigator.clipboard?.writeText(t).then(() => toast('Kopiert.'), () => toast('Kopieren nicht möglich — bitte markieren und kopieren.'));
+}
+function setProvider(p) {
+  onbProvider = p;
+  onbGoto(3);
+}
+
+const ICO = {
+  clock: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>',
+  euro: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M17 6.5A7 7 0 1 0 17 17.5"/><path d="M4 10h9M4 14h9"/></svg>',
+  shield: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg>',
+  mail: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M22 7l-10 6L2 7"/></svg>',
+  spark: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/></svg>',
+  check: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+};
+const row = (ico, title, desc) => `
+  <div class="onb-row"><div class="onb-row-ico">${ico}</div>
+  <div><div class="onb-row-title">${title}</div><div class="onb-row-desc">${desc}</div></div></div>`;
+
+function aliasField() {
+  return `<div class="copy-field"><code>${esc(aliasAddress())}</code><button class="btn-mini" onclick="copyAlias()">Kopieren</button></div>`;
+}
+function queryField(q) {
+  return `<div class="onb-query"><code>${esc(q)}</code><button class="btn-mini" onclick="copyText(${esc(JSON.stringify(q))})">Kopieren</button></div>`;
+}
+
+const PROVIDERS = {
+  gmail: { label: 'Gmail', html: () => `
+    <ol>
+      <li>Gmail im Browser öffnen → Zahnrad oben rechts → <b>„Alle Einstellungen aufrufen"</b> → Tab <b>„Weiterleitung &amp; POP/IMAP"</b>.</li>
+      <li><b>„Weiterleitungsadresse hinzufügen"</b> → deine Returix-Adresse einfügen → Weiter → Fortfahren.</li>
+      <li>Gmail schickt einen Bestätigungscode an Returix. <b>Wir zeigen ihn dir direkt hier an</b> — trag ihn in Gmail ein und klicke „Bestätigen". Die Option „Weiterleitung deaktivieren" bleibt aktiv, wir leiten gleich nur Bestellmails weiter.</li>
+      <li>Oben in der Gmail-Suche auf das Filter-Symbol → bei <b>„Enthält die Wörter"</b> einfügen:${queryField(ORDER_QUERY)}</li>
+      <li><b>„Filter erstellen"</b> → Haken bei <b>„Weiterleiten an"</b> → deine Returix-Adresse wählen → „Filter erstellen". Fertig!</li>
+    </ol>
+    <div id="gmail-code-box"></div>` },
+  outlook: { label: 'Outlook / Hotmail', html: () => `
+    <ol>
+      <li>outlook.com öffnen → Zahnrad (Einstellungen) → <b>E-Mail</b> → <b>Regeln</b> → <b>„+ Neue Regel hinzufügen"</b>.</li>
+      <li>Name: <b>Returix</b>. Bedingung <b>„Betreff enthält"</b> → nacheinander <b>Bestellung</b>, <b>Bestellbestätigung</b> und <b>Versandbestätigung</b> eintragen.</li>
+      <li>Aktion <b>„Weiterleiten an"</b> → deine Returix-Adresse → <b>Speichern</b>. Fertig!</li>
+    </ol>
+    <p class="onb-note">Hinweis: Bei Firmen- oder Uni-Konten kann die automatische Weiterleitung vom Admin gesperrt sein — dann einfach einzelne Mails manuell weiterleiten.</p>` },
+  gmx: { label: 'GMX / WEB.DE', html: () => `
+    <ol>
+      <li>Im Webmailer einloggen → <b>Einstellungen</b> (Zahnrad) → <b>„Filterregeln"</b> → <b>„Neue Filterregel erstellen"</b>.</li>
+      <li>Bedingung: <b>„Betreff"</b> <b>„enthält"</b> → <b>Bestell</b> (erkennt Bestellung, Bestellbestätigung …).</li>
+      <li>Aktion: <b>„weiterleiten an"</b> → deine Returix-Adresse → <b>Speichern</b>. Fertig!</li>
+    </ol>` },
+  icloud: { label: 'iCloud', html: () => `
+    <ol>
+      <li>icloud.com/mail öffnen → Zahnrad → <b>Einstellungen</b> → <b>Regeln</b> → <b>„Regel hinzufügen"</b>.</li>
+      <li>Bedingung: <b>„Betreff enthält"</b> → <b>Bestell</b>.</li>
+      <li>Aktion: <b>„Weiterleiten an E-Mail-Adresse"</b> → deine Returix-Adresse → <b>Fertig</b>.</li>
+    </ol>` },
+  other: { label: 'Andere / manuell', html: () => `
+    <ol>
+      <li>Öffne eine Bestellbestätigung in deinem Postfach und tippe auf <b>„Weiterleiten"</b>.</li>
+      <li>Als Empfänger deine Returix-Adresse eintragen → <b>Senden</b>. Returix erkennt Shop, Betrag und Rückgabefrist automatisch.</li>
+      <li>Tipp: Speichere die Adresse als Kontakt <b>„Returix"</b> — dann geht's beim nächsten Mal mit zwei Klicks, auch am Handy.</li>
+    </ol>
+    <p class="onb-note">Die meisten Mail-Anbieter können das auch automatisch: Suche in den Einstellungen nach „Regeln", „Filter" oder „Weiterleitung".</p>` },
+};
+
+function onbGoto(step) {
+  onbStep = step;
+  stopGmailPoll();
+  $('onb-dots').innerHTML = Array.from({ length: ONB_STEPS }, (_, k) => k + 1)
+    .map(i => `<div class="onb-dot ${i === step ? 'active' : ''}" onclick="onbGoto(${i})" title="Schritt ${i}"></div>`).join('');
+  const bodies = {
+    1: `
+      <div class="onb-illu">${ICO.spark}</div>
+      <h3>Willkommen bei Returix!</h3>
+      <p class="modal-sub">Returix behält deine Online-Bestellungen im Blick — damit du nie wieder eine Rückgabefrist verpasst und kein Geld liegen lässt.</p>
+      <div class="onb-list">
+        ${row(ICO.clock, 'Rückgabefristen im Countdown', 'Returix zählt für jede Bestellung mit und erinnert dich rechtzeitig, bevor die Frist abläuft.')}
+        ${row(ICO.euro, 'Erstattungen im Blick', 'Retoure verschickt, aber noch kein Geld zurück? Returix zeigt dir, was noch offen ist.')}
+        ${row(ICO.shield, 'Garantien gesichert', 'Gewährleistung und Garantie laufen im Hintergrund mit — falls später etwas kaputtgeht.')}
+      </div>
+      <div class="onb-actions-split">
+        <button class="link-btn" onclick="skipOnboarding()">Überspringen</button>
+        <button class="btn-inline" onclick="onbGoto(2)">Los geht's →</button>
+      </div>`,
+    2: `
+      <div class="onb-illu">${ICO.mail}</div>
+      <div class="onb-eyebrow">So funktioniert's</div>
+      <h3>Deine persönliche Returix-Adresse</h3>
+      <p class="modal-sub">Du musst nichts abtippen: Leite Bestellmails einfach an diese Adresse weiter — Returix erledigt den Rest.</p>
+      ${aliasField()}
+      <div class="onb-list">
+        ${row('1', 'Du bestellst wie immer', 'Der Shop schickt dir eine Bestellbestätigung.')}
+        ${row('2', 'Die Mail geht an Returix', 'Automatisch per Weiterleitungs-Regel — einmal einrichten, dann läuft es von selbst.')}
+        ${row('3', 'Returix erkennt alles', 'Shop, Betrag und Rückgabefrist landen in deinem Dashboard.')}
+      </div>
+      <p class="onb-note">Datenschutz: Die Mail wird nach dem Auslesen sofort verworfen. Gespeichert werden nur Shop, Datum, Betrag und Frist.</p>
+      <div class="onb-actions-split">
+        <button class="link-btn" onclick="onbGoto(1)">← Zurück</button>
+        <button class="btn-inline" onclick="onbGoto(3)">Postfach einrichten →</button>
+      </div>`,
+    3: `
+      <div class="onb-eyebrow">Postfach einrichten · ca. 2 Minuten <span class="beta-pill">Beta</span></div>
+      <h3>Automatische Weiterleitung</h3>
+      <p class="modal-sub" style="margin-bottom:12px">Wähle deinen Mail-Anbieter — wir zeigen dir jeden Klick.</p>
+      <div class="prov-tabs">
+        ${Object.entries(PROVIDERS).map(([k, v]) => `<button class="prov-tab ${k === onbProvider ? 'active' : ''}" onclick="setProvider('${k}')">${v.label}</button>`).join('')}
+      </div>
+      ${aliasField()}
+      <div class="onb-instructions">${PROVIDERS[onbProvider].html()}</div>
+      <div class="onb-actions-split">
+        <button class="link-btn" onclick="onbGoto(4)">Später einrichten</button>
+        <button class="btn-inline" onclick="markMailboxLinked(true)">Habe ich eingerichtet ✓</button>
+      </div>`,
+    4: `
+      <div class="onb-illu">${ICO.check}</div>
+      <h3>Alles bereit!</h3>
+      <p class="modal-sub">${ob().mailbox
+        ? 'Ab jetzt landen deine Bestellungen automatisch in Returix. Teste es gleich: Leite deine letzte Bestellbestätigung an deine Returix-Adresse weiter.'
+        : 'Du kannst die Weiterleitung jederzeit unter <b>Profil → Postfach-Import</b> einrichten. Bis dahin kannst du Bestellungen auch von Hand erfassen.'}</p>
+      <div class="modal-actions" style="justify-content:center;flex-wrap:wrap">
+        <button class="btn-secondary" onclick="finishOnboarding()">Zum Dashboard</button>
+        <button class="btn-inline" onclick="finishOnboarding('order')">+ Bestellung erfassen</button>
+      </div>
+      <p class="onb-note" style="margin-top:14px">Tipp: Mit deinem <button class="link-btn" style="font-size:11.5px" onclick="finishOnboarding('profile')">Fit-Profil</button> bekommst du später passende Größen-Empfehlungen.</p>`,
+  };
+  $('onb-body').innerHTML = bodies[step];
+  if (step === 3 && onbProvider === 'gmail') startGmailPoll();
+}
+
+// Gmail schickt beim Hinzufügen der Weiterleitungsadresse einen Code an Returix.
+// Die Edge Function legt ihn als Benachrichtigung ab — hier zeigen wir ihn live an.
+async function checkGmailCode() {
+  const box = $('gmail-code-box');
+  if (!box) return stopGmailPoll();
+  const { data } = await db.from('notifications').select('title, body, created_at')
+    .eq('user_id', state.user.id).ilike('title', 'Gmail-%')
+    .gte('created_at', new Date(Date.now() - 24 * 3600 * 1000).toISOString())
+    .order('created_at', { ascending: false }).limit(1);
+  const n = data?.[0];
+  if (!$('gmail-code-box')) return;
+  if (n) {
+    const code = (n.title.match(/(\d{6,12})/) || [])[1];
+    const link = (n.body?.match(/https?:\/\/\S+/) || [])[0];
+    box.innerHTML = `<div class="gmail-code">Dein Gmail-Bestätigungscode ist da:
+      ${code ? `<strong>${esc(code)}</strong><button class="btn-mini" style="margin-top:6px" onclick="copyText('${esc(code)}')">Code kopieren</button>` : ''}
+      ${link ? `<div style="margin-top:6px"><a href="${esc(link)}" target="_blank" rel="noopener">Weiterleitung per Link bestätigen →</a></div>` : ''}</div>`;
+    stopGmailPoll();
+  } else {
+    box.innerHTML = `<div class="gmail-code waiting">Warte auf den Gmail-Bestätigungscode … Sobald du die Adresse in Gmail hinzugefügt hast, erscheint er hier (das kann bis zu 10 Minuten dauern).</div>`;
+  }
+}
+function startGmailPoll() {
+  stopGmailPoll();
+  checkGmailCode();
+  onbPoll = setInterval(() => { if (onboardingOpen()) checkGmailCode(); else stopGmailPoll(); }, 15000);
+}
+function stopGmailPoll() { if (onbPoll) { clearInterval(onbPoll); onbPoll = null; } }
 
 // ── Erste-Schritte-Checkliste (Dashboard) ──
 function renderChecklist() {
@@ -1298,7 +1493,7 @@ function renderChecklist() {
       <div class="check-progress">${doneCount}/3 · <button class="link-btn" onclick="saveOnboarding({hidden:true}).then(renderChecklist)">Ausblenden</button></div>
     </div>
     <div style="margin-top:12px">
-      ${item(c.mailbox, 'Postfach anbinden', 'Bestellungen automatisch erfassen — nie wieder selbst eintragen.', "showView('profil')", 'Einrichten')}
+      ${item(c.mailbox, 'Postfach anbinden', 'Bestellungen automatisch erfassen — nie wieder selbst eintragen.', 'openSetupGuide()', 'Einrichten')}
       ${item(c.firstOrder, 'Erste Bestellung erfassen', 'Sieh sofort, wie der Fristen-Countdown für dich arbeitet.', 'openOrderModal()', 'Erfassen')}
       ${item(c.fit, 'Fit-Profil anlegen', 'Größe & Konfektion — Basis für Passform-Empfehlungen.', "showView('profil')", 'Ausfüllen')}
     </div>
@@ -1518,7 +1713,7 @@ function openModal(id) {
   $('modal-overlay').classList.add('show');
 }
 function closeModal() { $('modal-overlay').classList.remove('show'); }
-document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { onboardingOpen() ? skipOnboarding() : closeModal(); } });
 
 // ═══════════════ BESTELLUNGEN ═══════════════
 function activeOrders() { return state.orders.filter(o => o.status === 'active'); }
