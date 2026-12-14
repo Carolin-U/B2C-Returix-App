@@ -775,8 +775,9 @@
             <button class="btn-mini" onclick="copyAlias()">Kopieren</button>
           </div>
           <div id="mailbox-status"></div>
-          <div style="margin-top:10px">
-            <button class="link-btn" onclick="openSetupGuide()">Schritt-für-Schritt-Anleitung öffnen (Gmail, Outlook, GMX, iCloud …)</button>
+          <div style="margin-top:12px;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+            <button class="btn-secondary" onclick="openSetupGuide(1)">Anleitung öffnen</button>
+            <button class="link-btn" onclick="openSetupGuide(3)">Direkt zur Einrichtung (Gmail, Outlook, GMX, iCloud …)</button>
           </div>
         </div>
       </div>
@@ -1292,8 +1293,8 @@ function maybeShowOnboarding() {
   openModal('modal-onboarding');
 }
 // Später erneut öffnen (Profil / Checkliste) — direkt bei der Postfach-Einrichtung
-function openSetupGuide() {
-  onbGoto(3);
+function openSetupGuide(step = 3) {
+  onbGoto(step);
   openModal('modal-onboarding');
 }
 function onboardingOpen() {
