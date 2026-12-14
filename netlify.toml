@@ -1,0 +1,50 @@
+# Hosting auf Netlify (statische Seite, kein Build-Schritt).
+# Vorher lief die App auf Vercel ohne vercel.json, daher gibt es keine
+# Rewrites zu übernehmen. Die App nutzt nur "/" plus Hash/Query-Parameter.
+
+[build]
+  publish = "."
+  command = ""
+
+# Interne Ordner (Import-Skripte, Supabase-Funktionen, Workflows) nicht ausliefern.
+[[redirects]]
+  from = "/scripts/*"
+  to = "/404"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/supabase/*"
+  to = "/404"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/.github/*"
+  to = "/404"
+  status = 404
+  force = true
+
+[[redirects]]
+  from = "/netlify.toml"
+  to = "/404"
+  status = 404
+  force = true
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    X-Frame-Options = "DENY"
+
+# Schriften und Bibliotheken ändern sich selten: länger cachen.
+[[headers]]
+  for = "/fonts/*"
+  [headers.values]
+    Cache-Control = "public, max-age=604800"
+
+[[headers]]
+  for = "/vendor/*"
+  [headers.values]
+    Cache-Control = "public, max-age=604800"
