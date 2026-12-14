@@ -1117,7 +1117,12 @@ async function handleAuth(e) {
     }
   } catch (err) {
     let msg = err.message;
-    if (/confirm/i.test(err.message)) {
+    if (/sending|smtp|unexpected_failure/i.test(err.message) || err.status === 500) {
+      // Versand der Bestätigungsmail fehlgeschlagen → kein Code unterwegs, Konto wurde nicht angelegt
+      msg = 'Die Bestätigungs-Mail konnte gerade nicht verschickt werden. Bitte versuch es in ein paar Minuten noch einmal.';
+    } else if (/rate limit|security purposes/i.test(err.message)) {
+      msg = 'Zu viele Versuche — bitte warte kurz und versuch es dann erneut.';
+    } else if (/not confirmed|confirm your email/i.test(err.message)) {
       msg = 'Bitte bestätige zuerst deine E-Mail-Adresse — gib den Code aus der Mail ein.';
       showOtpBlock(email);
     } else if (/invalid/i.test(err.message)) msg = 'E-Mail oder Passwort ist falsch.';
@@ -1156,10 +1161,23 @@ async function verifyOtpCode() {
   toast('E-Mail bestätigt — willkommen bei Returix!');
   // Session ist jetzt aktiv → onAuthStateChange öffnet die App
 }
+let resendLockedUntil = 0;
 async function resendCode() {
   if (!pendingOtpEmail) return;
+  const wait = Math.ceil((resendLockedUntil - Date.now()) / 1000);
+  if (wait > 0) { authNotice(`Bitte warte noch ${wait} Sekunden, bevor du einen neuen Code anforderst.`, true); return; }
   const { error } = await db.auth.resend({ type: 'signup', email: pendingOtpEmail });
-  authNotice(error ? error.message : 'Neuer Code ist unterwegs — schau in dein Postfach.', !!error);
+  if (error) {
+    const s = String(error.message).match(/after (\d+) seconds/);
+    if (s) { resendLockedUntil = Date.now() + Number(s[1]) * 1000; authNotice(`Bitte warte noch ${s[1]} Sekunden, bevor du einen neuen Code anforderst.`, true); return; }
+    authNotice(/sending|smtp/i.test(error.message) || error.status === 500
+      ? 'Der neue Code konnte gerade nicht verschickt werden. Bitte versuch es in ein paar Minuten noch einmal.'
+      : 'Neuer Code konnte nicht angefordert werden: ' + error.message, true);
+    return;
+  }
+  resendLockedUntil = Date.now() + 60000;
+  $('otp-code').value = '';
+  authNotice('Neuer Code ist unterwegs — der alte Code ist damit ungültig. Schau auch im Spam-Ordner nach.');
 }
 
 async function forgotPassword() {
