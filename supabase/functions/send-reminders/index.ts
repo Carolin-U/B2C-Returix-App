@@ -1,13 +1,13 @@
 // Returix — Erinnerungsmails vor Ablauf der Rückgabefrist (send-reminders v1)
 //
 // Wird täglich von pg_cron (Job "deadline-reminders") aufgerufen.
-//   Premium: Erinnerung 7, 3 und 1 Tag vor Fristablauf
-//   Free:    eine Erinnerung, 3 Tage vorher
+//   Erinnerung 3 Tage und 1 Tag vor Fristablauf (Free und Premium gleich, Carolins Wunsch 2026-12-14).
+//   Der Job läuft täglich, verschickt aber nur an diesen beiden Tagen eine Mail.
 // Pro Person höchstens EINE Mail pro Lauf (alle fälligen Bestellungen gesammelt).
 // Keine Doppelversände: jede Stufe (order_id, stage) wird in public.reminder_log festgehalten,
 // BEVOR die Mail rausgeht (Primärschlüssel = Sperre gegen parallele Läufe). Schlägt der Versand fehl,
 // wird der Eintrag wieder entfernt, damit der nächste Lauf es erneut versucht.
-// Kommt eine Bestellung erst spät dazu (z. B. 5 Tage vor Frist), gilt die nächstdringende Stufe (hier 7).
+// Kommt eine Bestellung erst spät dazu (z. B. 2 Tage vor Frist), gilt die nächstdringende Stufe (hier 3).
 //
 // Abmelden: GET/POST ?unsubscribe=<user_id>&t=<hmac> → profiles.reminder_emails = false.
 //   GET leitet auf die App weiter, POST (One-Click aus dem Mailprogramm, RFC 8058) antwortet 200.
@@ -20,9 +20,9 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 const APP_URL = "https://app.returix.de";
 const FROM = "Returix <erinnerung@returix.de>";
 const REPLY_TO = "mail@returix.de";
-const STAGES_PREMIUM = [7, 3, 1];
-const STAGES_FREE = [3];
-const MAX_DAYS = 7;
+const STAGES_PREMIUM = [3, 1];
+const STAGES_FREE = [3, 1];
+const MAX_DAYS = 3;
 
 const resendKey = () => Deno.env.get("RESEND_API_KEY") ?? "";
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
@@ -117,8 +117,6 @@ function buildMail(p: Profile, items: { o: Order; d: number }[], unsubUrl: strin
     </tr>`;
   }).join("");
 
-  const freeNote = p.plan === "premium" ? "" :
-    `<p style="font-size:12.5px;color:#9A9A95;margin:20px 0 0">Mit Returix Premium erinnern wir dich 7, 3 und 1 Tag vor jedem Fristablauf.</p>`;
 
   const html = `<!DOCTYPE html><html lang="de"><body style="margin:0;background:#F5F3EE;font-family:Roboto,Arial,sans-serif;color:#0E0E0C">
   <div style="max-width:560px;margin:0 auto;padding:28px 16px">
@@ -129,7 +127,6 @@ function buildMail(p: Profile, items: { o: Order; d: number }[], unsubUrl: strin
       <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse">${rows}</table>
       <p style="font-size:14px;color:#5A5A56;margin:18px 0 20px">Wenn du etwas zurückschicken willst, melde die Retoure jetzt beim Shop an. Behältst du es, markiere es in Returix als „Behalten“, dann erinnern wir dich nicht mehr.</p>
       <a href="${APP_URL}" style="display:inline-block;background:#0E0E0C;color:#F5F3EE;text-decoration:none;font-size:14px;font-weight:500;border-radius:8px;padding:11px 20px">Fristen in Returix ansehen</a>
-      ${freeNote}
     </div>
     <p style="font-size:11.5px;color:#9A9A95;line-height:1.5;margin:18px 4px 0">
       Du bekommst diese Mail, weil du in Returix Erinnerungen an Rückgabefristen aktiviert hast.

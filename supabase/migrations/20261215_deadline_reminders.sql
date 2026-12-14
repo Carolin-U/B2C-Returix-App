@@ -1,5 +1,5 @@
 -- Erinnerungsmails vor Ablauf der Rückgabefrist
--- Premium: 7, 3 und 1 Tag vorher. Free: eine Erinnerung, 3 Tage vorher.
+-- 3 Tage und 1 Tag vorher (Free und Premium).
 -- Versand: Edge Function "send-reminders" (Resend), täglich angestoßen per pg_cron.
 -- Idempotent: kann gefahrlos erneut ausgeführt werden.
 --
