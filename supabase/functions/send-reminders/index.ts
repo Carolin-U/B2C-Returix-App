@@ -14,6 +14,7 @@
 //
 // Secrets: RESEND_API_KEY (Edge-Function-Secret); Cron-Secret kommt aus dem Vault ("reminder_secret").
 //   SUPABASE_URL und SUPABASE_SERVICE_ROLE_KEY stellt Supabase automatisch bereit.
+// Testmail: POST ?preview=<user_id> (mit Secret) schickt eine Beispiel-Erinnerung an diese Person.
 // verify_jwt = false (Aufruf per Cron-Secret bzw. signiertem Abmelde-Link).
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
@@ -267,6 +268,26 @@ Deno.serve(async (req) => {
   if (req.method !== "POST") return new Response("Method not allowed", { status: 405 });
   const given = req.headers.get("x-reminder-secret") ?? "";
   if (!SECRET || !safeEqual(given, SECRET)) return new Response("Unauthorized", { status: 401 });
+  // Testmail mit Beispiel-Bestellungen an die eigene Profil-Adresse (nichts wird protokolliert)
+  const preview = url.searchParams.get("preview");
+  if (preview) {
+    if (!resendKey()) return new Response(JSON.stringify({ error: "RESEND_API_KEY fehlt" }), { status: 500 });
+    const { data: p } = await db.from("profiles").select("id,email,name,plan,reminder_emails").eq("id", preview).maybeSingle();
+    if (!p?.email) return new Response(JSON.stringify({ error: "Profil nicht gefunden" }), { status: 404 });
+    const today = todayBerlin();
+    const sample = (id: string, shop: string, product: string, d: number, amount: number) =>
+      ({ o: { id, user_id: p.id, shop, product_name: product, return_deadline: addDays(today, d), amount_eur: amount }, d });
+    const mail = buildMail(p as Profile, [sample("t1", "Zalando", "Wollmantel", 1, 89.95), sample("t2", "About You", "Sneaker", 3, 64.99)],
+      `${FN_URL}?unsubscribe=${p.id}&t=${await hmac(p.id)}`);
+    mail.subject = "[Test] " + mail.subject;
+    try {
+      await sendMail(p.email, mail, `${FN_URL}?unsubscribe=${p.id}&t=${await hmac(p.id)}`, `preview-${p.id}-${Date.now()}`);
+      return new Response(JSON.stringify({ preview: "sent" }), { headers: { "Content-Type": "application/json" } });
+    } catch (e) {
+      return new Response(JSON.stringify({ error: (e as Error).message }), { status: 502 });
+    }
+  }
+
   const dryRun = url.searchParams.get("dry") === "1";
   if (!dryRun && !resendKey()) return new Response(JSON.stringify({ error: "RESEND_API_KEY fehlt" }), { status: 500 });
 
