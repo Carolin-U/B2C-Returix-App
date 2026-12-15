@@ -1,5 +1,8 @@
 // Returix Mail-Import V5 (= V4 + persönliche Adressen <alias>@in.returix.de).
-// Neu (V6-Stand, Dateiname bleibt): DKIM-Prüfung der Absender-Domain; nicht zuordenbare Mails werden
+// Neu (V7-Stand, Dateiname bleibt): Verarbeitete Mails werden nicht mehr sofort gelöscht, sondern
+//   7 Tage im Ordner "Returix-verarbeitet" aufgehoben (zum Nachprüfen falsch erkannter Bestellungen)
+//   und danach automatisch gelöscht (Carolins Entscheidung vom 15.12.2026).
+// Neu (V6-Stand): DKIM-Prüfung der Absender-Domain; nicht zuordenbare Mails werden
 //   in den Ordner "Returix-nicht-zugeordnet" verschoben statt gelöscht.
 // Neu in V5: Jede Nutzerin hat eine eigene Adresse (profiles.forward_alias + "@in.returix.de").
 //   Die Subdomain läuft per Catch-All in dasselbe Strato-Postfach. Das Skript liest den Alias aus
@@ -14,9 +17,7 @@
 // Läuft per GitHub Action alle 10 Minuten.
 //
 // Änderungen gegenüber V1:
-//  - Verarbeitete Mails werden GELÖSCHT statt verschoben (Datenschutz-Regel: keine Rohmails
-//    aufbewahren). Zum Testen: Secret/Env KEEP_PROCESSED=1 setzen, dann wird wie bisher in den
-//    Ordner "Returix-verarbeitet" verschoben.
+//  - (V1–V6) Verarbeitete Mails wurden sofort gelöscht; seit V7 7 Tage Aufbewahrung, siehe oben.
 //  - Mails werden über ihre feste UID angesprochen (V1 mischte Positionsnummer und UID,
 //    dadurch konnte die falsche Mail verschoben werden).
 //  - Das Datum der Mail wird mitgeschickt (für korrektes Bestelldatum und Frist).
@@ -33,7 +34,8 @@ const DONE_FOLDER = 'Returix-verarbeitet';
 const HOLD_FOLDER = 'Returix-nicht-zugeordnet';
 
 const { IMAP_HOST, IMAP_USER, IMAP_PASS, INBOUND_URL } = process.env;
-const KEEP_PROCESSED = process.env.KEEP_PROCESSED === '1';
+// V7: Aufbewahrungsdauer verarbeiteter Mails in Tagen (Env RETENTION_DAYS, Standard 7; 0 = sofort löschen)
+const RETENTION_DAYS = Number.isFinite(parseInt(process.env.RETENTION_DAYS ?? '', 10)) ? parseInt(process.env.RETENTION_DAYS, 10) : 7;
 if (!IMAP_HOST || !IMAP_USER || !IMAP_PASS || !INBOUND_URL) {
   console.error('Fehlende Secrets: IMAP_HOST, IMAP_USER, IMAP_PASS, INBOUND_URL');
   process.exit(1);
@@ -121,8 +123,18 @@ const run = async () => {
   await client.connect();
   step('Verbunden und angemeldet.');
 
-  if (KEEP_PROCESSED) {
+  if (RETENTION_DAYS > 0) {
     try { await client.mailboxCreate(DONE_FOLDER); } catch { /* existiert schon */ }
+    // V7: Alles, was älter als RETENTION_DAYS ist, endgültig löschen
+    const old = await client.getMailboxLock(DONE_FOLDER);
+    try {
+      const before = new Date(Date.now() - RETENTION_DAYS * 86400000);
+      const expired = await client.search({ before }, { uid: true });
+      if (expired && expired.length) {
+        await client.messageDelete(expired.join(','), { uid: true });
+        step(`Aufbewahrung: ${expired.length} Mail(s) älter als ${RETENTION_DAYS} Tage gelöscht.`);
+      }
+    } finally { old.release(); }
   }
   try { await client.mailboxCreate(HOLD_FOLDER); } catch { /* existiert schon */ }
 
@@ -180,7 +192,8 @@ const run = async () => {
         await client.messageMove(String(uid), HOLD_FOLDER, { uid: true }); // nicht sicher zuordenbar → aufheben
         processed++;
       } else if (res.ok) {
-        if (KEEP_PROCESSED) await client.messageMove(String(uid), DONE_FOLDER, { uid: true });
+        // V7: ein paar Tage aufheben (siehe RETENTION_DAYS), danach löscht der Lauf oben sie automatisch
+        if (RETENTION_DAYS > 0) await client.messageMove(String(uid), DONE_FOLDER, { uid: true });
         else await client.messageDelete(String(uid), { uid: true });
         processed++;
       } else {

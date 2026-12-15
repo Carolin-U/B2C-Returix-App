@@ -822,7 +822,7 @@
       <div class="card">
         <div class="card-label">Postfach-Import <span class="beta-pill">Beta</span></div>
         <div class="settings-row">
-          <div class="settings-row-desc">Leite Bestellbestätigungen an deine persönliche Returix-Adresse weiter — Bestellungen und Fristen werden automatisch erfasst. Die Mail wird nach dem Auslesen sofort verworfen, gespeichert werden nur Shop, Datum, Betrag und Frist.</div>
+          <div class="settings-row-desc">Leite Bestellbestätigungen an deine persönliche Returix-Adresse weiter — Bestellungen und Fristen werden automatisch erfasst. Die Mail wird nach 7 Tagen automatisch gelöscht, dauerhaft gespeichert werden nur Shop, Datum, Betrag und Frist.</div>
           <div class="copy-field">
             <code id="forward-alias-display">—</code>
             <button class="btn-mini" onclick="copyAlias()">Kopieren</button>
@@ -1500,7 +1500,7 @@ function onbGoto(step) {
         ${row('2', 'Die Mail geht an Returix', 'Automatisch per Weiterleitungs-Regel — einmal einrichten, dann läuft es von selbst.')}
         ${row('3', 'Returix erkennt alles', 'Shop, Betrag und Rückgabefrist landen in deinem Dashboard.')}
       </div>
-      <p class="onb-note">Datenschutz: Die Mail wird nach dem Auslesen sofort verworfen. Gespeichert werden nur Shop, Datum, Betrag und Frist.</p>
+      <p class="onb-note">Datenschutz: Die Mail wird nach 7 Tagen automatisch gelöscht. Dauerhaft gespeichert werden nur Shop, Datum, Betrag und Frist.</p>
       <div class="onb-actions-split">
         <button class="link-btn" onclick="onbGoto(1)">← Zurück</button>
         <button class="btn-inline" onclick="onbGoto(3)">Postfach einrichten →</button>
