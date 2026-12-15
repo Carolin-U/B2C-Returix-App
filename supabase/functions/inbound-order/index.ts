@@ -1,4 +1,6 @@
-// Returix — Inbound-Order v24 (Strato-Variante)
+// Returix — Inbound-Order v25 (Strato-Variante)
+// Neu in v25: Teilerstattung – passt der erstattete Betrag eindeutig zu einer Auswahl der bestellten Artikel,
+//   werden genau diese als „zurück“ gespeichert (returns.items), die übrigen gelten als behalten.
 // Neu in v24: Retouren- und Erstattungsmails werden erkannt und NIE als neue Bestellung angelegt.
 //   Zuordnung zur Bestellung: 1) Bestellnummer, 2) gleicher Shop + gleicher Betrag, 3) einzige offene
 //   Bestellung dieses Shops (letzte 120 Tage). Retourenmail → Retoure anlegen, Bestellung „retourniert“;
@@ -393,13 +395,30 @@ function parseTracking(raw: string): { carrier: string; number: string | null } 
   return { carrier: byFormat ?? (word ? word[0] : "sonstige"), number };
 }
 
-type OrderRow = { id: string; shop: string; product_name: string; amount_eur: number | null; status: string; order_number: string | null };
+type OrderRow = { id: string; shop: string; product_name: string; amount_eur: number | null; status: string; order_number: string | null; items: Item[] | null };
+
+// v25: Welche Artikel ergeben genau den erstatteten Betrag? Nur bei eindeutiger Lösung (sonst null).
+function itemsForRefund(items: Item[] | null, refund: number): number[] | null {
+  if (!Array.isArray(items) || items.length < 2 || items.length > 12 || items.some((i) => i.price == null)) return null;
+  const cents = items.map((i) => Math.round(Number(i.price) * 100));
+  const target = Math.round(refund * 100);
+  let found: number[] | null = null;
+  for (let mask = 1; mask < (1 << items.length) - 1; mask++) {
+    let sum = 0;
+    for (let k = 0; k < items.length; k++) if (mask & (1 << k)) sum += cents[k];
+    if (Math.abs(sum - target) <= 1) {
+      if (found) return null; // mehrdeutig
+      found = items.map((_, k) => k).filter((k) => mask & (1 << k));
+    }
+  }
+  return found;
+}
 
 // Passende Bestellung finden: Bestellnummer → Shop + Betrag → einzige offene Bestellung des Shops
 // deno-lint-ignore no-explicit-any
 async function findOrderForReturn(db: any, userId: string, orderNumber: string | null, shopName: string, amount: number | null):
   Promise<{ order: OrderRow; via: string } | null> {
-  const cols = "id,shop,product_name,amount_eur,status,order_number";
+  const cols = "id,shop,product_name,amount_eur,status,order_number,items";
   if (orderNumber) {
     const { data } = await db.from("orders").select(cols).eq("user_id", userId).eq("order_number", orderNumber).limit(1);
     if (data?.length) return { order: data[0], via: "order_number" };
@@ -497,7 +516,7 @@ async function storeImages(db: any, userId: string, orderId: string, items: Item
 // Diagnose ohne personenbezogene Daten: nur Ereignis, Gründe, Zähler, Domains
 const domainOf = (addr: string) => (addr.split("@")[1] ?? "").toLowerCase();
 const diag = (event: string, data: Record<string, unknown> = {}) =>
-  console.log(JSON.stringify({ fn: "inbound-order", v: 24, event, ...data }));
+  console.log(JSON.stringify({ fn: "inbound-order", v: 25, event, ...data }));
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -616,7 +635,7 @@ Deno.serve(async (req: Request) => {
       return json({ ok: true, kind: rk === "refund" ? "refund_unmatched" : "return_unmatched" });
     }
     const o = hit.order;
-    const { data: rets } = await db.from("returns").select("id,status,refund_eur").eq("order_id", o.id).order("created_at", { ascending: false }).limit(1);
+    const { data: rets } = await db.from("returns").select("id,status,refund_eur,items").eq("order_id", o.id).order("created_at", { ascending: false }).limit(1);
     const ret = rets && rets[0];
     if (rk === "return") {
       if (!ret) {
@@ -654,23 +673,28 @@ Deno.serve(async (req: Request) => {
     // Erstattung
     const refund = rAmount ?? (ret?.refund_eur != null ? Number(ret.refund_eur) : o.amount_eur);
     if (ret?.status === "refunded") return json({ ok: true, kind: "refund_known", order_id: o.id });
+    const partial = refund != null && o.amount_eur != null && refund + 0.01 < Number(o.amount_eur);
+    // v25: Teilerstattung → zurückgeschickte Artikel aus dem Betrag ableiten (nur wenn noch nicht von Hand gewählt)
+    const partItems = partial && !(Array.isArray(ret?.items) && ret.items.length) ? itemsForRefund(o.items, refund!) : null;
+    if (partItems) diag("refund_items", { picked: partItems.length, of: o.items?.length ?? 0 });
     if (ret) {
-      const { error } = await db.from("returns").update({ status: "refunded", refund_eur: refund, updated_at: now }).eq("id", ret.id);
+      const { error } = await db.from("returns").update({ status: "refunded", refund_eur: refund, updated_at: now, ...(partItems ? { items: partItems } : {}) }).eq("id", ret.id);
       if (error) return json({ error: error.message }, 500);
     } else {
       const { error } = await db.from("returns").insert({
         user_id: u.userId, order_id: o.id, reason: "Automatisch aus Erstattungs-Mail erkannt",
-        status: "refunded", refund_eur: refund, returned_at: isoDay(new Date()),
+        status: "refunded", refund_eur: refund, returned_at: isoDay(new Date()), ...(partItems ? { items: partItems } : {}),
       });
       if (error) return json({ error: error.message }, 500);
     }
     if (o.status !== "returned") await db.from("orders").update({ status: "returned", updated_at: now }).eq("id", o.id);
-    const partial = refund != null && o.amount_eur != null && refund + 0.01 < Number(o.amount_eur);
+    const keptNames = partItems && o.items ? o.items.filter((_, k) => !partItems.includes(k)).map((i) => i.name).slice(0, 3).join(", ") : "";
     await db.from("notifications").insert({
       user_id: u.userId, order_id: o.id, type: "info",
       title: `Erstattung von ${o.shop} erhalten`,
       body: `${refund != null ? `${Number(refund).toFixed(2).replace(".", ",")} € für` : "Erstattung für"} „${o.product_name}“ erkannt und als erstattet markiert.` +
-        (partial ? ` Das ist weniger als der Bestellwert (${Number(o.amount_eur).toFixed(2).replace(".", ",")} €), vielleicht eine Teilerstattung.` : ""),
+        (keptNames ? ` Teilerstattung: Behalten hast du demnach ${keptNames}.`
+          : partial ? ` Das ist weniger als der Bestellwert (${Number(o.amount_eur).toFixed(2).replace(".", ",")} €), vielleicht eine Teilerstattung.` : ""),
     });
     return json({ ok: true, kind: "refund_recorded", order_id: o.id, matched: hit.via });
   }
