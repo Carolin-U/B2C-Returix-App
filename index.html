@@ -1921,6 +1921,16 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') { onboarding
 
 // ═══════════════ BESTELLUNGEN ═══════════════
 function activeOrders() { return state.orders.filter(o => o.status === 'active'); }
+// Sortierung überall gleich: laufende Fristen zuerst (die nächste oben), danach alle anderen
+// mit der jüngsten Frist oben. Bei gleicher Frist entscheidet das Bestelldatum (neueste zuerst).
+function compareOrders(a, b) {
+  const open = o => o.status === 'active' && o.return_deadline && daysUntil(o.return_deadline) >= 0;
+  const ga = open(a) ? 0 : 1, gb = open(b) ? 0 : 1;
+  if (ga !== gb) return ga - gb;
+  const da = a.return_deadline || '', db_ = b.return_deadline || '';
+  if (da !== db_) return ga === 0 ? da.localeCompare(db_) : db_.localeCompare(da);
+  return (b.order_date || '').localeCompare(a.order_date || '');
+}
 
 function openOrderModal(order = null) {
   if (!order && !isPremium() && activeOrders().length >= FREE_MAX_ACTIVE) {
@@ -2047,7 +2057,7 @@ function renderDashboard() {
   // Fristen-Liste
   const list = state.orders
     .filter(o => o.status === 'active')
-    .sort((a, b) => a.return_deadline.localeCompare(b.return_deadline));
+    .sort(compareOrders);
   $('dash-deadlines').innerHTML = list.length ? list.map(o => {
     const d = daysUntil(o.return_deadline);
     const line = itemsLine(o);
@@ -2100,7 +2110,7 @@ function setOrderFilter(f) {
   renderOrders();
 }
 function renderOrders() {
-  let rows = [...state.orders];
+  let rows = [...state.orders].sort(compareOrders);
   if (state.orderFilter !== 'alle') rows = rows.filter(o => o.status === state.orderFilter);
 
   // Free: Historie auf 30 Tage begrenzen (abgeschlossene Bestellungen)
