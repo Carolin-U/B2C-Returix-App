@@ -1,4 +1,6 @@
 // Returix Mail-Import V5 (= V4 + persönliche Adressen <alias>@in.returix.de).
+// Neu (V6-Stand, Dateiname bleibt): DKIM-Prüfung der Absender-Domain; nicht zuordenbare Mails werden
+//   in den Ordner "Returix-nicht-zugeordnet" verschoben statt gelöscht.
 // Neu in V5: Jede Nutzerin hat eine eigene Adresse (profiles.forward_alias + "@in.returix.de").
 //   Die Subdomain läuft per Catch-All in dasselbe Strato-Postfach. Das Skript liest den Alias aus
 //   den Umschlag-Headern (Delivered-To / X-Original-To / Envelope-To / Received "for <…>") und
@@ -22,10 +24,13 @@
 // Alles im Postfach, das nicht an die Import-Adresse ging, bleibt unberührt.
 import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
+import { dkimVerify } from 'mailauth';
 
 const IMPORT_ADDRESS = 'import@returix.de';
 const ALIAS_DOMAIN = 'in.returix.de';
 const DONE_FOLDER = 'Returix-verarbeitet';
+// Mails, die keinem Konto sicher zugeordnet werden können, landen hier (statt gelöscht zu werden)
+const HOLD_FOLDER = 'Returix-nicht-zugeordnet';
 
 const { IMAP_HOST, IMAP_USER, IMAP_PASS, INBOUND_URL } = process.env;
 const KEEP_PROCESSED = process.env.KEEP_PROCESSED === '1';
@@ -119,6 +124,7 @@ const run = async () => {
   if (KEEP_PROCESSED) {
     try { await client.mailboxCreate(DONE_FOLDER); } catch { /* existiert schon */ }
   }
+  try { await client.mailboxCreate(HOLD_FOLDER); } catch { /* existiert schon */ }
 
   const lock = await client.getMailboxLock('INBOX');
   step('Posteingang geöffnet.');
@@ -133,11 +139,20 @@ const run = async () => {
       const { content } = await client.download(String(uid), undefined, { uid: true });
       const raw = [];
       for await (const chunk of content) raw.push(chunk);
-      const parsed = await simpleParser(Buffer.concat(raw));
+      const rawBuf = Buffer.concat(raw);
+      const parsed = await simpleParser(rawBuf);
 
       if (!isForImport(parsed)) { skipped++; continue; } // private Mail → nicht anfassen
 
       const text = (parsed.text || parsed.html || '').slice(0, 20000);
+      // V6: Echte Absender-Domains per DKIM-Signatur prüfen. Nur damit darf inbound-order
+      // eine Mail ohne bekannte Returix-Adresse über die Absenderadresse zuordnen.
+      let dkimDomains = [];
+      try {
+        const v = await dkimVerify(rawBuf);
+        dkimDomains = [...new Set((v.results || []).filter(r => r.status?.result === 'pass' && r.signingDomain)
+          .map(r => r.signingDomain.toLowerCase()))];
+      } catch { /* Prüfung fehlgeschlagen → gilt als nicht geprüft */ }
       const payload = {
         alias: findAlias(parsed),                         // V5: persönliche Returix-Adresse (oder null)
         from: parsed.from?.value?.[0]?.address ?? '',
@@ -146,6 +161,7 @@ const run = async () => {
         subject: parsed.subject ?? '',
         text,
         date: parsed.date instanceof Date ? parsed.date.toISOString() : null,
+        dkim_domains: dkimDomains,                        // V6: per DKIM bestätigte Absender-Domains
       };
 
       const res = await fetch(INBOUND_URL, {
@@ -160,7 +176,10 @@ const run = async () => {
       const result = info.kind ?? (info.skipped ? 'übersprungen' : info.error ? 'Fehler' : 'unbekannt');
       console.log(`Mail UID ${uid} → ${res.status} ${result}`);
 
-      if (res.ok) {
+      if (res.ok && info.kind === 'held') {
+        await client.messageMove(String(uid), HOLD_FOLDER, { uid: true }); // nicht sicher zuordenbar → aufheben
+        processed++;
+      } else if (res.ok) {
         if (KEEP_PROCESSED) await client.messageMove(String(uid), DONE_FOLDER, { uid: true });
         else await client.messageDelete(String(uid), { uid: true });
         processed++;

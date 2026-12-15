@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - run: npm install imapflow@1 mailparser@3
+      - run: npm install imapflow@1 mailparser@3 mailauth@4
       - run: node scripts/mail-import_V5.mjs   # V1–V4 bleiben im Ordner scripts erhalten
         env:
           IMAP_HOST: imap.strato.de
