@@ -1,4 +1,6 @@
-// Returix — Inbound-Order v17 (Strato-Variante)
+// Returix — Inbound-Order v18 (Strato-Variante)
+// Neu in v18: Freischalt-/Bestätigungsmails anderer Anbieter (z. B. freenet „PIN Code zur Freischaltung“)
+//   werden nicht mehr als Bestellung angelegt, sondern als Hinweis mit Code (oder Text) gespeichert.
 // Neu in v17: Ohne bekannte Returix-Adresse wird nur noch über einen per DKIM bestätigten Absender
 //   zugeordnet (Fälschungsschutz). Nicht sicher zuordenbare Mails → kind "held"; das Abhol-Skript
 //   legt sie im Ordner "Returix-nicht-zugeordnet" ab, statt sie zu löschen.
@@ -85,6 +87,13 @@ function shopFromSender(origFrom: string, text: string): string | null {
 const ORDER_RE = /bestell|auftrag|order|bestätigung|confirmation|vielen dank für (deinen|ihren) (ein)?kauf|versandbestätigung/i;
 const SHIP_RE = /versandbestätigung|ihre lieferung|deine lieferung|versendet|verschickt|ist unterwegs|auf dem weg|shipped|dispatched|zugestellt|geliefert|delivered/i;
 const DAY_MS = 86400000;
+// v18: Betreff einer Freischalt-/Bestätigungsmail (nicht: Bestellbestätigung)
+const VERIFY_RE = /\b(pin|code)\b|freischalt|verifizier|weiterleitung/i;
+function findVerifyCode(text: string): string | null {
+  const t = text.replace(/<[^>]+>/g, " ").replace(/https?:\/\/\S+/gi, " ");
+  const m = t.match(/(?:pin|code)[\s\S]{0,80}?\b(?=[A-Za-z0-9]{4,12}\b)([A-Za-z]*\d[A-Za-z0-9]*)\b/i);
+  return m ? m[1] : null;
+}
 
 function detectShop(hint: string): { name: string; returnDays: number } {
   const hay = hint.toLowerCase();
@@ -254,7 +263,7 @@ async function findUser(db: any, emails: string[]): Promise<Match | null> {
 // Diagnose ohne personenbezogene Daten: nur Ereignis, Gründe, Zähler, Domains
 const domainOf = (addr: string) => (addr.split("@")[1] ?? "").toLowerCase();
 const diag = (event: string, data: Record<string, unknown> = {}) =>
-  console.log(JSON.stringify({ fn: "inbound-order", v: 17, event, ...data }));
+  console.log(JSON.stringify({ fn: "inbound-order", v: 18, event, ...data }));
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -332,6 +341,21 @@ Deno.serve(async (req: Request) => {
     return json({ kind: "held", skipped: "Absender keinem Konto sicher zuzuordnen" });
   }
   diag("assigned", { via: u.via });
+
+  // v18: Freischalt-/Bestätigungsmails (z. B. freenet-Weiterleitung) → Hinweis mit Code, keine Bestellung
+  if (VERIFY_RE.test(subject)) {
+    const code = findVerifyCode(text);
+    const readable = text.replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, 1500);
+    const { error } = await db.from("notifications").insert({
+      user_id: u.userId,
+      type: "info",
+      title: code ? `Bestätigungscode: ${code}` : `Bestätigungsmail: ${subject.slice(0, 80)}`,
+      body: readable,
+    });
+    if (error) return json({ error: error.message }, 500);
+    diag("verification_mail", { has_code: !!code, from_domain: domainOf(from) });
+    return json({ ok: true, kind: "verification" });
+  }
 
   // 3) Art der Mail
   const isShipping = SHIP_RE.test(subject);
