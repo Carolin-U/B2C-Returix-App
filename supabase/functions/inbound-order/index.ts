@@ -1,4 +1,6 @@
-// Returix — Inbound-Order v13 (Strato-Variante)
+// Returix — Inbound-Order v16 (Strato-Variante)
+// Neu in v16: "Ihre Lieferung zu Auftrag …" (z. B. Thalia) wird als Versandmail erkannt.
+// Neu in v15: Frühere persönliche Adressen bleiben gültig (Tabelle profile_aliases).
 // Neu in v13: Neue Bestellungen mit bereits abgelaufener Rückgabefrist werden NICHT mehr angelegt
 //   (nur aktive Bestellungen zählen; alte Mails, die z. B. durch einen Filter nachträglich weitergeleitet
 //   werden, landen nicht im Dashboard). Bereits bekannte Bestellungen werden weiter aktualisiert.
@@ -77,8 +79,8 @@ function shopFromSender(origFrom: string, text: string): string | null {
   return null;
 }
 
-const ORDER_RE = /bestell|order|bestätigung|confirmation|vielen dank für (deinen|ihren) (ein)?kauf|versandbestätigung/i;
-const SHIP_RE = /versandbestätigung|versendet|verschickt|ist unterwegs|auf dem weg|shipped|dispatched|zugestellt|geliefert|delivered/i;
+const ORDER_RE = /bestell|auftrag|order|bestätigung|confirmation|vielen dank für (deinen|ihren) (ein)?kauf|versandbestätigung/i;
+const SHIP_RE = /versandbestätigung|ihre lieferung|deine lieferung|versendet|verschickt|ist unterwegs|auf dem weg|shipped|dispatched|zugestellt|geliefert|delivered/i;
 const DAY_MS = 86400000;
 
 function detectShop(hint: string): { name: string; returnDays: number } {
@@ -243,7 +245,7 @@ async function findUser(db: any, emails: string[]): Promise<Match | null> {
 // Diagnose ohne personenbezogene Daten: nur Ereignis, Gründe, Zähler, Domains
 const domainOf = (addr: string) => (addr.split("@")[1] ?? "").toLowerCase();
 const diag = (event: string, data: Record<string, unknown> = {}) =>
-  console.log(JSON.stringify({ fn: "inbound-order", v: 15, event, ...data }));
+  console.log(JSON.stringify({ fn: "inbound-order", v: 16, event, ...data }));
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
