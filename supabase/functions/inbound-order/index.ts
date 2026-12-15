@@ -4,6 +4,8 @@
 //   Bestellung dieses Shops (letzte 120 Tage). Retourenmail → Retoure anlegen, Bestellung „retourniert“;
 //   Rücksende-Sendungsnummer → ausgehende Sendung mit Bestellung verknüpft. Erstattungsmail → Retoure
 //   „erstattet“ (Betrag aus der Mail). Nicht zuordenbar → nur Hinweis in der App. Alles regelbasiert, keine KI.
+// Neu in v23: Lässt sich ein Produktfoto nicht kopieren (Asos blockiert Server), bleibt seine https-URL im
+//   Artikel und die App lädt es direkt vom Shop.
 // Neu in v22: Die einzelnen Artikel (Name, Größe/Farbe, Menge, Preis, Produktfoto) werden aus dem HTML der
 //   Bestellmail gelesen (items.ts) und in orders.items gespeichert. Fotos werden einmal vom Shop geladen und
 //   in den privaten Storage-Bucket „order-images“ kopiert (Ordner = Nutzer-ID), damit die App keine Bilder
