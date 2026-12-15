@@ -1,4 +1,19 @@
-// Returix — Inbound-Order v18 (Strato-Variante)
+// Returix — Inbound-Order v22 (Strato-Variante)
+// Neu in v22: Die einzelnen Artikel (Name, Größe/Farbe, Menge, Preis, Produktfoto) werden aus dem HTML der
+//   Bestellmail gelesen (items.ts) und in orders.items gespeichert. Fotos werden einmal vom Shop geladen und
+//   in den privaten Storage-Bucket „order-images“ kopiert (Ordner = Nutzer-ID), damit die App keine Bilder
+//   von Shop-Servern nachlädt. Wird eine bekannte Bestellung ohne Artikel erneut weitergeleitet, werden die
+//   Artikel nachgetragen. Das Abhol-Skript (V7) schickt dafür zusätzlich "html".
+// Neu in v21: Bestelldatum aus weitergeleiteten HTML-Mails (Apple Mail), Produktart nur aus Betreff und Mailanfang,
+//   Tücher zählen als Mode.
+// Neu in v20: Viel größere Shop-Tabelle (Stand 12/2026) mit Sale-Fristen (H&M-Gruppe) und Produktarten
+//   (z. B. Amazon: meist 14 Tage, Mode 30). Steht die Frist ausdrücklich in der Mail („Rückgabe bis …“),
+//   gilt diese. Unbekannte Shops: „30 Tage Rückgaberecht“ aus der Mail, sonst 14 Tage.
+// Neu in v19: Sale-/Rabatt-Bestellungen bekommen die kürzere Sale-Frist des Shops (H&M: 14 statt 30 Tage).
+//   Erkannt an Wörtern wie „Sale“, „reduziert“, „Letzte Chance“, „Rabatt“, „-30 %“, „statt“ oder an
+//   durchgestrichenen Preisen im HTML. Im Zweifel lieber zu kurz als zu lang.
+//   Außerdem: Betrag/Bestellnummer werden auch aus reinen HTML-Mails gelesen; Betreffs wie
+//   „Bestellstatus: Bestellung bestätigt“ ergeben „Bestellung bei <Shop>“ statt eines leeren Produktnamens.
 // Neu in v18: Freischalt-/Bestätigungsmails anderer Anbieter (z. B. freenet „PIN Code zur Freischaltung“)
 //   werden nicht mehr als Bestellung angelegt, sondern als Hinweis mit Code (oder Text) gespeichert.
 // Neu in v17: Ohne bekannte Returix-Adresse wird nur noch über einen per DKIM bestätigten Absender
@@ -38,24 +53,94 @@
 // Die Rohmail wird NICHT gespeichert.
 // Auth: Header "x-inbound-secret" ODER ?secret= muss INBOUND_SECRET entsprechen.
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { extractItems, extractItemsFromText, type Item, summaryName } from "./items.ts";
 
 const ALIAS_DOMAIN = "in.returix.de";
 
-// Rückgabefristen in Tagen (Annahmen, bitte regelmäßig gegen die Shop-AGB prüfen)
-const SHOP_MAP: Record<string, { name: string; returnDays: number }> = {
-  "zalando": { name: "Zalando", returnDays: 30 }, // seit 07.01.2025 in DE 30 statt 100 Tage
-  "amazon": { name: "Amazon", returnDays: 30 },
-  "otto": { name: "Otto", returnDays: 30 },
-  "aboutyou": { name: "About You", returnDays: 100 },
-  "about-you": { name: "About You", returnDays: 100 },
-  "hm.com": { name: "H&M", returnDays: 28 },
-  "asos": { name: "Asos", returnDays: 28 },
-  "bonprix": { name: "Bonprix", returnDays: 15 },
-  "mediamarkt": { name: "MediaMarkt", returnDays: 14 },
+// Rückgabefristen in Tagen (Stand 12/2026, Quellen: Shop-Seiten, refundradar.de 11/2026, retourenheld.de).
+// Bitte regelmäßig gegen die Shop-AGB prüfen. Gezählt wird ab Bestell- bzw. Versanddatum; die meisten Shops
+// zählen erst ab Erhalt – Returix liegt damit absichtlich ein paar Tage zu früh, nie zu spät.
+// Weihnachts-Verlängerungen werden bewusst NICHT eingerechnet (sie machen die Frist nur länger).
+//  - saleDays: kürzere Frist für reduzierte Ware (v19)
+//  - rules:    Produktarten mit eigener Frist; die kürzeste passende Frist gewinnt (v20)
+//  - note:     Zusatz-Hinweis für die Mitteilung
+type Rule = { re: RegExp; days: number; label: string };
+type Shop = { name: string; returnDays: number; saleDays?: number; rules?: Rule[]; note?: string };
+
+// Amazon: seit 2024/2025/09-2026 für die meisten Kategorien nur noch 14 Tage (gesetzlicher Widerruf).
+// 30 Tage gibt es fast nur noch für Mode, Schuhe, Schmuck/Uhren, Sport. Deshalb Standard 14, Mode 30.
+const FASHION_RE = /\b(jeans|hose|shirt|t-shirt|bluse|kleid|rock|pullover|pulli|hoodie|sweatshirt|strickjacke|jacke|mantel|weste|blazer|sakko|anzug|socken|unterwäsche|boxershorts|bh|leggings|shorts|bikini|badeanzug|schuh|schuhe|sneaker|stiefel|sandalen|pumps|ballerinas|hausschuhe|mütze|schal|tuch|kopftuch|halstuch|handschuhe|gürtel|armbanduhr|kette|ring|ohrringe|armband|sportbekleidung|trainingsanzug)\b/i;
+const ELECTRONICS_RE = /\b(smartphone|handy|iphone|tablet|ipad|laptop|notebook|kopfhörer|earbuds|kamera|konsole|playstation|xbox|nintendo|ladegerät|powerbank|smartwatch|fernseher|monitor|drucker|router|elektronik)\b/i;
+const SHOP_MAP: Record<string, Shop> = {
+  // Mode
+  "zalando": { name: "Zalando", returnDays: 30 }, // seit 07.01.2025 30 statt 100 Tage; Sale gleiche Frist
+  "aboutyou": { name: "About You", returnDays: 30 }, // AGB 07/2026: 30 Tage ab Warenerhalt; Sale gleiche Frist
+  "about-you": { name: "About You", returnDays: 30 },
+  // H&M-Gruppe: Vollpreis 30 Tage, Sale/„Letzte Chance“ nur 14 Tage ab Erhalt (jeweilige Kundenservice-Seite, 12/2026)
+  "hm.com": { name: "H&M", returnDays: 30, saleDays: 14 },
+  "cos.com": { name: "COS", returnDays: 30, saleDays: 14 },
+  "arket.com": { name: "Arket", returnDays: 30, saleDays: 14 },
+  "weekday.com": { name: "Weekday", returnDays: 30, saleDays: 14 },
+  "stories.com": { name: "& Other Stories", returnDays: 30, saleDays: 14 },
+  "asos": { name: "Asos", returnDays: 28 }, // ab Lieferung
+  "zara.com": { name: "Zara", returnDays: 30 }, // ab Versanddatum
+  "massimodutti": { name: "Massimo Dutti", returnDays: 30 },
+  "mango.com": { name: "Mango", returnDays: 30 },
+  "c-and-a.com": { name: "C&A", returnDays: 28 }, // ab Versand
+  "bonprix": { name: "Bonprix", returnDays: 30 },
+  "ernstings-family": { name: "Ernsting's family", returnDays: 28 }, // mit Family Card 100
+  "peek-cloppenburg": { name: "Peek & Cloppenburg", returnDays: 62 },
+  "shein": { name: "SHEIN", returnDays: 30, rules: [{ re: /\b(bademode|bikini|badeanzug|unterwäsche|dessous|schmuck|kosmetik|beauty)\b/i, days: 14, label: "diese Produktart" }] }, // einige Kategorien 14
+  "temu": { name: "Temu", returnDays: 90, rules: [{ re: ELECTRONICS_RE, days: 45, label: "Elektronik" }] }, // 90 ab Kauf, Elektronik teils 45/60
+  // Kaufhäuser / Marktplätze
+  "amazon": { name: "Amazon", returnDays: 14, rules: [{ re: FASHION_RE, days: 30, label: "Mode/Schuhe/Schmuck" }, { re: ELECTRONICS_RE, days: 14, label: "Elektronik" }],
+    note: "Bei Amazon gelten je nach Produktart 14 oder 30 Tage, die genaue Frist steht in deiner Bestellung." },
+  "otto": { name: "Otto", returnDays: 30, note: "Bei Marktplatz-Händlern auf Otto kann die Frist abweichen." },
+  "galeria": { name: "Galeria", returnDays: 30 },
+  "lidl": { name: "Lidl", returnDays: 30 },
+  "tchibo": { name: "Tchibo", returnDays: 30 }, // Lebensmittel (Kaffee) ausgenommen
   "ikea": { name: "IKEA", returnDays: 365 },
-  "shein": { name: "SHEIN", returnDays: 35 },
-  "thalia": { name: "Thalia", returnDays: 14 }, // laut billiger.de: 14 Tage kostenfreie Rücksendung
+  "decathlon": { name: "Decathlon", returnDays: 30 }, // ab Kauf; Marktplatz-Partner abweichend
+  "galaxus": { name: "Galaxus", returnDays: 30 },
+  "fressnapf": { name: "Fressnapf", returnDays: 30 },
+  "lego.com": { name: "LEGO", returnDays: 35 },
+  // Elektronik
+  "mediamarkt": { name: "MediaMarkt", returnDays: 30 },
+  "saturn.de": { name: "Saturn", returnDays: 30 },
+  "cyberport": { name: "Cyberport", returnDays: 30 },
+  "notebooksbilliger": { name: "notebooksbilliger.de", returnDays: 30 },
+  "alternate.de": { name: "Alternate", returnDays: 30 },
+  "apple.com": { name: "Apple", returnDays: 14 },
+  "thomann": { name: "Thomann", returnDays: 30 },
+  // Drogerie / Beauty / Bücher
+  "douglas": { name: "Douglas", returnDays: 14 },
+  "flaconi": { name: "Flaconi", returnDays: 120, note: "Geöffnete Produkte nur innerhalb von 14 Tagen." },
+  "dm.de": { name: "dm", returnDays: 14 },
+  "mueller.de": { name: "Müller", returnDays: 14 },
+  "shop-apotheke": { name: "Shop Apotheke", returnDays: 14 },
+  "thalia": { name: "Thalia", returnDays: 14 },
 };
+
+// v20: Steht die Frist ausdrücklich in der Mail? („Rückgabe bis 12.01.2027“, „bis zum 31. Januar 2027 zurückgeben“)
+function findStatedDeadline(text: string): Date | null {
+  const t = readable(text);
+  const re = /(?:rückgabe|rücksendung|retoure|zurückgeben|zurücksenden|zurückschicken|umtausch|rückgabefrist|return)[^\n]{0,60}?(?:bis(?: zum| spätestens)?|spätestens(?: am| bis)?|until|by)\s*:?\s*([^\n]{6,30})/gi;
+  const re2 = /(?:bis(?: zum| spätestens)?|spätestens(?: am| bis)?)\s*([^\n]{6,25}?)\s+(?:kostenlos\s+)?(?:zurückgeben|zurücksenden|zurückschicken|retournieren|umtauschen)/gi;
+  for (const m of [...t.matchAll(re), ...t.matchAll(re2)]) {
+    const d = parseLooseDate(m[1]);
+    if (d && d.getTime() > Date.now() - 400 * DAY_MS && d.getTime() < Date.now() + 400 * DAY_MS) return d;
+  }
+  return null;
+}
+
+// v20: Nennt die Mail eine Frist in Tagen? („30 Tage Rückgaberecht“, „innerhalb von 14 Tagen zurücksenden“)
+function findStatedDays(text: string): number | null {
+  const t = readable(text);
+  const m = t.match(/(\d{2,3})\s*(?:-\s*)?tage?\s*(?:kostenlose[sn]?\s*)?(?:rückgabe|rückgaberecht|rückversand|umtausch|retoure)/i) ??
+    t.match(/innerhalb\s+(?:von\s+)?(\d{2,3})\s*tagen[^\n]{0,40}(?:zurück|rückgabe|retoure)/i);
+  const n = m ? parseInt(m[1], 10) : NaN;
+  return n >= 14 && n <= 365 ? n : null;
+}
 
 // Private Mail-Anbieter: Absender mit diesen Domains sind Personen, keine Shops
 const PERSONAL_DOMAINS = ["gmail.com", "googlemail.com", "gmx.de", "gmx.net", "gmx.at", "gmx.ch", "web.de", "outlook.com", "outlook.de",
@@ -95,7 +180,7 @@ function findVerifyCode(text: string): string | null {
   return m ? m[1] : null;
 }
 
-function detectShop(hint: string): { name: string; returnDays: number } {
+function detectShop(hint: string): Shop {
   const hay = hint.toLowerCase();
   for (const key of Object.keys(SHOP_MAP)) if (hay.includes(key)) return SHOP_MAP[key];
   return { name: "Unbekannter Shop", returnDays: 14 };
@@ -166,15 +251,25 @@ function plausible(d: Date | null): Date | null {
 
 // Echtes Bestelldatum ermitteln
 function findOrderDate(text: string, fallbackRaw: unknown): { date: Date; source: string } {
-  const t = text.replace(/\r/g, "").replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ");
+  // v21: HTML wird mit Zeilenumbrüchen lesbar gemacht (Apple Mail/iCloud leitet als HTML ohne Umbrüche weiter)
+  const t = readable(text.replace(/\r/g, ""));
   // 1) Ausdrücklich genanntes Bestelldatum
   const o = t.match(/(?:bestelldatum|bestellt am|datum der bestellung|bestellung vom|bestellung aufgegeben am|order date|ordered on|order placed)\s*:?\s*([^\n]{4,50})/i);
   const d1 = plausible(o ? parseLooseDate(o[1]) : null);
   if (d1) return { date: d1, source: "bestelldatum" };
-  // 2) Datum im Kopf einer weitergeleiteten Nachricht
-  const f = t.match(/(?:weitergeleitete nachricht|forwarded message|ursprüngliche nachricht|original message|begin forwarded message|anfang der weitergeleiteten)[\s\S]{0,800}?(?:^|\n)\s*\*?(?:date|datum|gesendet|sent)\*?\s*:\s*([^\n]{4,80})/i);
-  const d2 = plausible(f ? parseLooseDate(f[1]) : null);
-  if (d2) return { date: d2, source: "weiterleitung" };
+  // 2) Datum im Kopf einer weitergeleiteten Nachricht (Gmail, Apple Mail, Outlook, GMX/Web.de)
+  const marker = t.search(/weitergeleitete nachricht|forwarded message|ursprüngliche nachricht|original message|begin forwarded message|anfang der weitergeleiteten|weitergeleitete e-mail/i);
+  if (marker >= 0) {
+    const head = t.slice(marker, marker + 1200);
+    const f = head.match(/(?:^|\n|\s)\*?(?:date|datum|gesendet|sent)\*?\s*:\s*\*?\s*([^\n]{4,80})/i);
+    const d2 = plausible(f ? parseLooseDate(f[1]) : null);
+    if (d2) return { date: d2, source: "weiterleitung" };
+    // Rückfall: erstes plausibles Datum direkt nach dem Weiterleitungs-Hinweis
+    for (const line of head.split("\n").slice(0, 15)) {
+      const d3 = plausible(parseLooseDate(line));
+      if (d3) return { date: d3, source: "weiterleitung" };
+    }
+  }
   // 3) Datum der Mail selbst
   return { date: mailDate(fallbackRaw), source: "maildatum" };
 }
@@ -187,6 +282,17 @@ function isGmailForwardingMail(from: string, subject: string): boolean {
 }
 
 // Text vereinfachen: HTML-Tags und Entities raus, unsichtbare Zeichen raus, Links ausblenden
+// v19: Hinweise auf reduzierte Ware (Sale/Rabatt). Rohtext, damit auch <s>/<del>/line-through zählen.
+const SALE_RE = /\bsale\b|reduziert|letzte chance|rabatt|preisnachlass|ersparnis|\b(du sparst|sie sparen)\b|\bstatt\s*\d|\buvp\b|ursprünglich(er)? preis|-\s?\d{1,2}\s?%|<(s|del|strike)\b|line-through/i;
+const isSaleOrder = (subject: string, text: string) => SALE_RE.test(subject + " " + text);
+
+// v19: HTML-Mail in lesbaren Text umwandeln (Zeilenumbrüche bleiben), damit Betrag/Nummer gefunden werden
+function readable(s: string): string {
+  return s.replace(/<(style|script)[\s\S]*?<\/\1>/gi, " ").replace(/<br\s*\/?>|<\/(p|div|tr|td|th|li|h\d)>/gi, "\n")
+    .replace(/<[^>]+>/g, " ").replace(/&nbsp;|&#160;/gi, " ").replace(/&euro;/gi, "€").replace(/&amp;/gi, "&")
+    .replace(/&[a-z#0-9]+;/gi, " ").replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n");
+}
+
 function plain(s: string): string {
   return s.replace(/<[^>]+>/g, " ").replace(/&nbsp;|&#160;/gi, " ").replace(/&[a-z#0-9]+;/gi, " ")
     .replace(/[\u00ad\u200b-\u200d\u2060\ufeff]/g, "").replace(/https?:\/\/\S+/gi, " ")
@@ -260,10 +366,48 @@ async function findUser(db: any, emails: string[]): Promise<Match | null> {
   return null;
 }
 
+// v22: Produktfotos einmal vom Shop laden und privat speichern (Bucket order-images, Ordner = Nutzer-ID).
+// Nur https, keine IP-Adressen/lokalen Hosts, nur Bilder bis 2 MB, höchstens 8 Fotos je Bestellung.
+// Die Original-URL wird danach verworfen; ohne Kopie bleibt der Artikel ohne Foto.
+const IMG_TYPES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/avif": "avif" };
+// deno-lint-ignore no-explicit-any
+async function storeImages(db: any, userId: string, orderId: string, items: Item[]): Promise<Item[]> {
+  const out: Item[] = [];
+  let n = 0;
+  for (const [i, it] of items.entries()) {
+    const { image_url, ...rest } = it;
+    const item: Item = { ...rest };
+    if (image_url && n < 8) {
+      try {
+        const u = new URL(image_url);
+        const host = u.hostname.toLowerCase();
+        const blocked = u.protocol !== "https:" || /^[\d.]+$/.test(host) || host.includes(":") || host === "localhost" ||
+          host.endsWith(".local") || host.endsWith(".internal") || !host.includes(".");
+        if (!blocked) {
+          const res = await fetch(u, { redirect: "follow", signal: AbortSignal.timeout(6000), headers: { "Accept": "image/*" } });
+          const type = (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+          const len = Number(res.headers.get("content-length") ?? 0);
+          if (res.ok && IMG_TYPES[type] && len <= 2_000_000) {
+            const buf = new Uint8Array(await res.arrayBuffer());
+            if (buf.byteLength > 1500 && buf.byteLength <= 2_000_000) {
+              const path = `${userId}/${orderId}/${i}.${IMG_TYPES[type]}`;
+              const { error } = await db.storage.from("order-images").upload(path, buf, { contentType: type, upsert: true });
+              if (!error) { item.image_path = path; n++; }
+            }
+          } else await res.body?.cancel();
+        }
+      } catch { /* Foto nicht ladbar → Artikel ohne Foto */ }
+    }
+    out.push(item);
+  }
+  diag("images", { tried: items.filter((x) => x.image_url).length, stored: n });
+  return out;
+}
+
 // Diagnose ohne personenbezogene Daten: nur Ereignis, Gründe, Zähler, Domains
 const domainOf = (addr: string) => (addr.split("@")[1] ?? "").toLowerCase();
 const diag = (event: string, data: Record<string, unknown> = {}) =>
-  console.log(JSON.stringify({ fn: "inbound-order", v: 18, event, ...data }));
+  console.log(JSON.stringify({ fn: "inbound-order", v: 22, event, ...data }));
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -280,6 +424,7 @@ Deno.serve(async (req: Request) => {
   let candidates: string[] = [], subject = "", text = "", origFrom = "", from = "", rawDate: unknown = null;
   let alias: string | null = null;
   let dkim: string[] = [];
+  let html = "";
   try {
     const b = await req.json();
     from = String(b.from ?? "");
@@ -292,6 +437,7 @@ Deno.serve(async (req: Request) => {
     subject = String(b.subject ?? "");
     text = String(b.text ?? "").slice(0, 20000);
     rawDate = b.date ?? null;
+    html = String(b.html ?? "").slice(0, 400000);
     dkim = Array.isArray(b.dkim_domains) ? b.dkim_domains.map((d: unknown) => String(d).toLowerCase()) : [];
   } catch {
     return new Response("Bad request body", { status: 400 });
@@ -345,12 +491,12 @@ Deno.serve(async (req: Request) => {
   // v18: Freischalt-/Bestätigungsmails (z. B. freenet-Weiterleitung) → Hinweis mit Code, keine Bestellung
   if (VERIFY_RE.test(subject)) {
     const code = findVerifyCode(text);
-    const readable = text.replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, 1500);
+    const readableText = text.replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, 1500);
     const { error } = await db.from("notifications").insert({
       user_id: u.userId,
       type: "info",
       title: code ? `Bestätigungscode: ${code}` : `Bestätigungsmail: ${subject.slice(0, 80)}`,
-      body: readable,
+      body: readableText,
     });
     if (error) return json({ error: error.message }, 500);
     diag("verification_mail", { has_code: !!code, from_domain: domainOf(from) });
@@ -367,20 +513,59 @@ Deno.serve(async (req: Request) => {
 
   const known = detectShop(origFrom + " " + subject + " " + text.slice(0, 1500));
   const guessed = known.name === "Unbekannter Shop" ? shopFromSender(origFrom, text) : null;
-  const shop = guessed ? { name: guessed, returnDays: 14 } : known;
+  const shop: Shop = guessed ? { name: guessed, returnDays: 14 } : known;
   if (guessed) diag("shop_guessed");
+  // v19/v20: Frist bestimmen – 1) ausdrücklich in der Mail, 2) Produktart, 3) Sale, 4) Shop-Standard.
+  // Bei mehreren passenden Regeln gewinnt die kürzere (lieber zu früh erinnern als zu spät).
+  const sale = !!shop.saleDays && isSaleOrder(subject, text);
+  // v21: Produktart nur aus Betreff und Mailanfang lesen – Fußzeilen (z. B. Amazon-Werbung für Handys) verfälschen sonst
+  const hay = subject + "\n" + readable(text).slice(0, 2500);
+  const matched = (shop.rules ?? []).filter((r) => r.re.test(hay));
+  let days = shop.returnDays;
+  let reason = "";
+  if (matched.length) {
+    const r = matched.reduce((a, b) => (b.days < a.days ? b : a));
+    days = r.days; reason = ` für ${r.label}`;
+  }
+  if (sale && shop.saleDays! < days) { days = shop.saleDays!; reason = " für Sale-Artikel"; }
+  const statedDays = guessed || known.name === "Unbekannter Shop" ? findStatedDays(text) : null;
+  if (statedDays) { days = statedDays; reason = " laut Mail"; }
+  let daysNote = `${days} Tage${reason}`;
+  let saleHint = (!sale && shop.saleDays ? ` Achtung: Für Sale-Artikel gelten bei ${shop.name} nur ${shop.saleDays} Tage.` : "") +
+    (shop.note ? ` ${shop.note}` : "");
   const { date, source: dateSource } = findOrderDate(text, rawDate);
-  const deadline = isoDay(new Date(date.getTime() + shop.returnDays * DAY_MS));
+  let deadline = isoDay(new Date(date.getTime() + days * DAY_MS));
+  const stated = findStatedDeadline(text);
+  // Bei Sale nie über die Sale-Frist hinaus (Aktions-Verlängerungen gelten oft nicht für reduzierte Ware)
+  if (stated && stated.getTime() >= date.getTime() && !(sale && isoDay(stated) > deadline)) {
+    deadline = isoDay(stated);
+    daysNote = "laut Mail";
+    saleHint = "";
+  }
   const expired = deadline < isoDay(new Date());
-  diag("date", { source: dateSource, expired });
-  const orderNumber = parseOrderNumber(subject + " " + text);
+  diag("date", { source: dateSource, expired, sale });
+  const clean = readable(text);
+  const htmlText = html ? readable(html) : "";
+  const orderNumber = parseOrderNumber(subject + " " + text) ?? parseOrderNumber(subject + "\n" + clean) ??
+    (htmlText ? parseOrderNumber(subject + "\n" + htmlText) : null);
+  // v22: bestellte Artikel (mit Foto-URL) aus dem HTML, sonst einfache Textzeilen
+  let items: Item[] = extractItems(html || (/<img\b/i.test(text) ? text : ""), shop.name);
+  if (!items.length) items = extractItemsFromText(clean);
+  diag("items", { count: items.length, with_image: items.filter((i) => i.image_url).length });
 
   // 4) Schon bekannt? Dann nicht doppelt anlegen; Versandmail verlängert nur die Frist.
   if (orderNumber) {
-    const { data: found } = await db.from("orders").select("id,return_deadline,order_date")
+    const { data: found } = await db.from("orders").select("id,return_deadline,order_date,items")
       .eq("user_id", u.userId).eq("order_number", orderNumber).limit(1);
     const existing = found && found[0];
     if (existing) {
+      // v22: Artikel nachtragen, wenn die Bestellung noch keine hat (z. B. vor v22 angelegt)
+      if (items.length && !(Array.isArray(existing.items) && existing.items.length)) {
+        const stored = await storeImages(db, u.userId, existing.id, items);
+        const upd: Record<string, unknown> = { items: stored, product_name: summaryName(stored), updated_at: new Date().toISOString() };
+        await db.from("orders").update(upd).eq("id", existing.id);
+        diag("items_added");
+      }
       // Korrektur: echtes Bestelldatum gefunden, gespeichertes weicht ab (z. B. aus v9 falsch angelegt)
       if (!isShipping && dateSource !== "maildatum" && String(existing.order_date) !== isoDay(date)) {
         const { error } = await db.from("orders").update({
@@ -391,6 +576,15 @@ Deno.serve(async (req: Request) => {
         diag("date_corrected");
         return json({ ok: true, kind: "date_corrected", order_id: existing.id });
       }
+      // v19: War die Bestellung als Sale erfasst (Frist ≤ Sale-Frist), bleibt es beim Versand bei der Sale-Frist
+      const wasSale = !!shop.saleDays &&
+        (Date.parse(String(existing.return_deadline)) - Date.parse(String(existing.order_date))) / DAY_MS <= shop.saleDays;
+      if (isShipping && wasSale && !sale && !stated) {
+        days = shop.saleDays!;
+        daysNote = `${days} Tage für Sale-Artikel`;
+        saleHint = "";
+        deadline = isoDay(new Date(date.getTime() + days * DAY_MS));
+      }
       if (isShipping && deadline > String(existing.return_deadline)) {
         const { error } = await db.from("orders")
           .update({ return_deadline: deadline, updated_at: new Date().toISOString() }).eq("id", existing.id);
@@ -400,7 +594,7 @@ Deno.serve(async (req: Request) => {
           order_id: existing.id,
           type: "info",
           title: `Versand bei ${shop.name} erkannt`,
-          body: `Rückgabefrist angepasst auf ${new Date(deadline).toLocaleDateString("de-DE")} (${shop.returnDays} Tage ab Versand angenommen).`,
+          body: `Rückgabefrist angepasst auf ${new Date(deadline).toLocaleDateString("de-DE")} (${daysNote === "laut Mail" ? "laut Mail" : `${daysNote} ab Versand angenommen`}).${saleHint}`,
         });
         return json({ ok: true, kind: "deadline_updated", order_id: existing.id });
       }
@@ -414,21 +608,30 @@ Deno.serve(async (req: Request) => {
     return json({ ok: true, kind: "skipped_expired" }); // 200 → Abhol-Skript löscht die Mail
   }
   const product = subject.replace(/^((re|aw|fwd?|wg|wtr):\s*)+/i, "")
-    .replace(/bestellbestätigung|versandbestätigung|ihre bestellung|deine bestellung|order confirmation/gi, "")
-    .replace(/[-–—:|]+/g, " ").trim().slice(0, 120) || `Bestellung bei ${shop.name}`;
+    .replace(/bestellbestätigung|versandbestätigung|bestellstatus|bestellung (ist )?(bestätigt|eingegangen)|ihre bestellung|deine bestellung|order confirmation|vielen dank|danke/gi, "")
+    .replace(/[-–—:|!,.]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+  const productName = summaryName(items) ?? (product.length >= 3 ? product : `Bestellung bei ${shop.name}`);
+  const itemSum = items.length && items.every((i) => i.price !== undefined)
+    ? Math.round(items.reduce((s, i) => s + i.price!, 0) * 100) / 100 : null;
 
   const { data: order, error } = await db.from("orders").insert({
     user_id: u.userId,
     shop: shop.name,
-    product_name: product,
+    product_name: productName,
     order_date: isoDay(date),
     return_deadline: deadline,
-    amount_eur: parseAmount(text),
+    amount_eur: parseAmount(text) ?? parseAmount(clean) ?? (htmlText ? parseAmount(htmlText) : null) ?? itemSum,
     order_number: orderNumber,
     source_email: u.matched,
     status: expired ? "expired" : "active",
   }).select("id").single();
   if (error) return json({ error: error.message }, 500);
+  // v22: Fotos kopieren und Artikel speichern (Fehler hier verhindern die Bestellung nicht)
+  if (items.length) {
+    const stored = await storeImages(db, u.userId, order.id, items);
+    const { error: e2 } = await db.from("orders").update({ items: stored }).eq("id", order.id);
+    if (e2) diag("items_save_failed");
+  }
 
   await db.from("notifications").insert({
     user_id: u.userId,
@@ -437,7 +640,7 @@ Deno.serve(async (req: Request) => {
     title: `Bestellung bei ${shop.name} automatisch erfasst`,
     body: expired
       ? `Bestellung vom ${date.toLocaleDateString("de-DE")} – Rückgabefrist bereits abgelaufen (${new Date(deadline).toLocaleDateString("de-DE")}). Als „abgelaufen“ gespeichert.`
-      : `Rückgabefrist bis ${new Date(deadline).toLocaleDateString("de-DE")} (${shop.returnDays} Tage ab ${isShipping ? "Versand" : "Bestellung"} angenommen). Bitte prüfen.`,
+      : `Rückgabefrist bis ${new Date(deadline).toLocaleDateString("de-DE")} (${daysNote === "laut Mail" ? "laut Mail" : `${daysNote} ab ${isShipping ? "Versand" : "Bestellung"} angenommen`}). Bitte prüfen.${saleHint}`,
   });
   await db.from("linked_accounts").update({ last_scan: new Date().toISOString() })
     .eq("user_id", u.userId).eq("provider", "forwarding");

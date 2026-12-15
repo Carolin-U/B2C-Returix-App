@@ -58,8 +58,9 @@
   <p>Wenn du den Postfach-Import nutzt, leitest du Bestell- und Versandbestätigungen an deine persönliche Returix-Adresse (…@in.returix.de) weiter. Das läuft so ab:</p>
   <ul>
     <li>Die Mail geht in ein Postfach bei unserem E-Mail-Anbieter Strato (Deutschland).</li>
-    <li>Ein automatisches Programm ruft das Postfach etwa alle zwei bis zehn Minuten ab. Es läuft auf Servern von GitHub (GitHub Actions) und übergibt Absender, Betreff, Datum und Text der Mail an unsere Auswertungsfunktion bei Supabase.</li>
-    <li>Die Auswertung erkennt per Regeln (ohne KI-Dienste von Drittanbietern) Shop, Artikel, Datum, Bestellnummer, Betrag und Rückgabefrist und speichert nur diese Angaben in deinem Konto.</li>
+    <li>Ein automatisches Programm ruft das Postfach etwa alle zwei bis zehn Minuten ab. Es läuft auf Servern von GitHub (GitHub Actions) und übergibt Absender, Betreff, Datum, Text und HTML-Inhalt der Mail an unsere Auswertungsfunktion bei Supabase.</li>
+    <li>Die Auswertung erkennt per Regeln (ohne KI-Dienste von Drittanbietern) Shop, Artikel (Name, Größe/Farbe, Menge, Preis), Datum, Bestellnummer, Betrag und Rückgabefrist und speichert nur diese Angaben in deinem Konto.</li>
+    <li>Produktfotos aus der Bestellmail lädt unsere Auswertungsfunktion einmalig vom Server des Shops und speichert eine Kopie in einem nur für dich zugänglichen Speicher bei Supabase. Die App lädt die Fotos danach nur von dort, nicht von Servern der Shops. Beim Löschen einer Bestellung werden ihre Fotos mit gelöscht.</li>
     <li>Die Mail selbst bleibt nach dem Auslesen noch 7 Tage in einem gesonderten Ordner des Postfachs, damit wir falsch erkannte Bestellungen nachprüfen und korrigieren können. Danach wird sie automatisch gelöscht. Inhalte werden nicht protokolliert. Nicht auslesbare Mails bleiben bis zum nächsten Versuch im Postfach.</li>
     <li>Wenn du in Gmail die Weiterleitung einrichtest, schickt Google einen Bestätigungscode an Returix. Wir zeigen ihn dir in der App an, damit du die Weiterleitung bestätigen kannst.</li>
   </ul>
