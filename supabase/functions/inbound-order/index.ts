@@ -1,4 +1,9 @@
-// Returix — Inbound-Order v22 (Strato-Variante)
+// Returix — Inbound-Order v23 (Strato-Variante)
+// Neu in v23: Retouren- und Erstattungsmails werden erkannt und NIE als neue Bestellung angelegt.
+//   Zuordnung zur Bestellung: 1) Bestellnummer, 2) gleicher Shop + gleicher Betrag, 3) einzige offene
+//   Bestellung dieses Shops (letzte 120 Tage). Retourenmail → Retoure anlegen, Bestellung „retourniert“;
+//   Rücksende-Sendungsnummer → ausgehende Sendung mit Bestellung verknüpft. Erstattungsmail → Retoure
+//   „erstattet“ (Betrag aus der Mail). Nicht zuordenbar → nur Hinweis in der App. Alles regelbasiert, keine KI.
 // Neu in v22: Die einzelnen Artikel (Name, Größe/Farbe, Menge, Preis, Produktfoto) werden aus dem HTML der
 //   Bestellmail gelesen (items.ts) und in orders.items gespeichert. Fotos werden einmal vom Shop geladen und
 //   in den privaten Storage-Bucket „order-images“ kopiert (Ordner = Nutzer-ID), damit die App keine Bilder
@@ -196,7 +201,7 @@ function parseAmount(text: string): number | null {
 // Eine Bestellnummer muss mindestens eine Ziffer enthalten
 // (sonst würde aus "Order Confirmation" die Nummer "Confirmation").
 function parseOrderNumber(text: string): string | null {
-  const re = /(?:bestellnummer|bestell-nr\.?|order(?: number| no\.?| id)?|auftragsnummer)[^\w#]{0,10}#?\s*([A-Z0-9][A-Z0-9-]{5,24})/gi;
+  const re = /(?:bestellnummer|bestell-nr\.?|bestellnr\.?|order(?: number| no\.?| id)?|auftragsnummer)[^\w#]{0,10}#?\s*([A-Z0-9][A-Z0-9-]{5,24})/gi;
   for (const m of text.matchAll(re)) if (/\d/.test(m[1])) return m[1];
   return null;
 }
@@ -331,6 +336,87 @@ function gmailForwarding(from: string, subject: string, text: string): { code: s
   return { code, link, emails };
 }
 
+// ── v23: Retouren und Erstattungen ──
+// Nur Betreff und Mailanfang zählen: Bestellbestätigungen erwähnen „Rückgabe“ oft im Kleingedruckten.
+const REFUND_RE = /rückerstattung|erstattung|erstattet|rückzahlung|geld (ist )?(auf dem weg )?zurück|refund|gutschrift (zu|für|deiner|ihrer) [^\n]{0,30}(rücksendung|retoure|rückgabe|bestellung)/i;
+const RETURN_RE = /rücksendung|retoure|retournier|rückgabe|zurückgesendet|zurückgeschickt|rücksende(etikett|schein|label|nummer)|retourenschein|retourenlabel|\breturn (received|started|label|request|confirmation)|\byour return\b|\bdeine return\b/i;
+const RETURN_BODY_RE = /(rücksendung|retoure|rückgabe)\s+(ist\s+)?(bei uns\s+)?(eingegangen|erhalten|angekommen|angemeldet|registriert|bearbeitet)|wir haben (deine|ihre) (rücksendung|retoure|rückgabe)/i;
+const REFUND_BODY_RE = /(rückerstattung|erstattung) (wurde |ist )?(veranlasst|ausgelöst|angewiesen)|wir haben (dir|ihnen) [^\n]{0,40}(erstattet|gutgeschrieben)/i;
+const LABEL_RE = /rücksende(etikett|schein|label)|retouren(schein|label|etikett)|return label|rücksendung (wurde )?angemeldet|retoure (wurde )?angemeldet/i;
+// Bestellbestätigungen und Versandmails (an den Kunden) sind keine Retouren
+const NOT_RETURN_RE = /bestellbestätigung|auftragsbestätigung|order confirmation|versandbestätigung|vielen dank für (deine|ihre) bestellung|rückgabefrist|rückgaberecht|kostenlose[nr]? (rückgabe|rücksendung|retoure)|gutschein|newsletter/i;
+
+function returnKind(subject: string, text: string): "refund" | "return" | null {
+  const s = subject.replace(/^((re|aw|fwd?|wg|wtr):\s*)+/i, "");
+  if (NOT_RETURN_RE.test(s)) return null;
+  const start = readable(text).slice(0, 1500);
+  if (REFUND_RE.test(s)) return "refund";
+  if (RETURN_RE.test(s)) return REFUND_BODY_RE.test(start) ? "refund" : "return";
+  if (REFUND_BODY_RE.test(start)) return "refund";
+  return RETURN_BODY_RE.test(start) ? "return" : null;
+}
+
+// Erstattungsbetrag: zuerst bei „Erstattung/Gutschrift/erstattet“, sonst wie bei Bestellungen
+function parseRefundAmount(text: string): number | null {
+  const m = text.match(/(?:erstattungsbetrag|erstattung|erstattet|rückerstattung|gutschrift|gutgeschrieben|rückzahlung|refund(?:ed)?(?: amount)?)[^\d\n.!?]{0,40}(\d{1,5}[.,]\d{2})/i) ??
+    text.match(/(\d{1,5}[.,]\d{2})\s*(?:€|EUR)[^\n]{0,40}(?:erstattet|gutgeschrieben|zurück)/i);
+  return m ? parseFloat(m[1].replace(",", ".")) : parseAmount(text);
+}
+
+// Sendungsnummer und Carrier aus Rücksendemails (Links oder „Sendungsnummer: …“)
+const TRACK_LINKS: [string, RegExp][] = [
+  ["dhl", /dhl\.(?:de|com)\/[^\s"'<>]*?(?:piececode|idc|tracking-id|trackingnumber|AWB)=([A-Z0-9]{8,35})/i],
+  ["dpd", /dpd\.(?:de|com)\/[^\s"'<>]*?(?:parcel\/|query=|parcelNumber=)([0-9]{14})/i],
+  ["hermes", /myhermes\.de\/[^\s"'<>]*?[#/=]([0-9]{14,16}|H[0-9A-Z]{15,19})/i],
+  ["gls", /gls-(?:group\.eu|pakete\.de)\/[^\s"'<>]*?(?:match|txtRefNo|parcelNo)=([0-9A-Z]{8,20})/i],
+  ["ups", /ups\.com\/[^\s"'<>]*?(?:tracknum|trackNums|InquiryNumber1)=(1Z[0-9A-Z]{16})/i],
+];
+const CARRIER_WORDS: [string, RegExp][] = [
+  ["dhl", /\bdhl\b|deutsche post/i], ["dpd", /\bdpd\b/i], ["hermes", /\bhermes\b/i],
+  ["gls", /\bgls\b/i], ["ups", /\bups\b/i], ["fedex", /\bfedex\b/i],
+];
+function parseTracking(raw: string): { carrier: string; number: string | null } {
+  const text = raw.replace(/&amp;/g, "&");
+  for (const [carrier, re] of TRACK_LINKS) {
+    const m = text.match(re);
+    if (m) return { carrier, number: m[1].toUpperCase() };
+  }
+  const ups = text.match(/\b(1Z[0-9A-Z]{16})\b/);
+  if (ups) return { carrier: "ups", number: ups[1] };
+  const t = readable(text);
+  const word = CARRIER_WORDS.find(([, re]) => re.test(t));
+  const labelled = t.match(/(?:sendungsnummer|sendungs-?nr\.?|tracking-?(?:nummer|number|id|code)|paketnummer|paket-?nr\.?|sendungs-?id|trackingnr\.?)[^A-Z0-9\n]{0,12}([A-Z0-9]{8,35})/i);
+  const number = labelled && /\d{6}/.test(labelled[1]) ? labelled[1].toUpperCase() : null;
+  const byFormat = number && /^(JJD|JVGL|00340)/.test(number) ? "dhl" : null;
+  return { carrier: byFormat ?? (word ? word[0] : "sonstige"), number };
+}
+
+type OrderRow = { id: string; shop: string; product_name: string; amount_eur: number | null; status: string; order_number: string | null };
+
+// Passende Bestellung finden: Bestellnummer → Shop + Betrag → einzige offene Bestellung des Shops
+// deno-lint-ignore no-explicit-any
+async function findOrderForReturn(db: any, userId: string, orderNumber: string | null, shopName: string, amount: number | null):
+  Promise<{ order: OrderRow; via: string } | null> {
+  const cols = "id,shop,product_name,amount_eur,status,order_number";
+  if (orderNumber) {
+    const { data } = await db.from("orders").select(cols).eq("user_id", userId).eq("order_number", orderNumber).limit(1);
+    if (data?.length) return { order: data[0], via: "order_number" };
+  }
+  if (shopName === "Unbekannter Shop") return null;
+  const since = isoDay(new Date(Date.now() - 120 * DAY_MS));
+  const { data: cands } = await db.from("orders").select(cols).eq("user_id", userId).eq("shop", shopName)
+    .in("status", ["active", "returned", "expired"]).gte("order_date", since).order("order_date", { ascending: false }).limit(20);
+  const list: OrderRow[] = cands ?? [];
+  if (amount != null) {
+    const same = list.filter((o) => o.amount_eur != null && Math.abs(Number(o.amount_eur) - amount) < 0.01);
+    if (same.length === 1) return { order: same[0], via: "shop_amount" };
+    if (same.length > 1) return null; // mehrdeutig → lieber nicht raten
+  }
+  const open = list.filter((o) => o.status === "active" || o.status === "returned");
+  if (open.length === 1) return { order: open[0], via: "only_open_order" };
+  return null;
+}
+
 // v17: Ist die Absenderadresse durch eine gültige DKIM-Signatur ihrer Domain gedeckt?
 const dkimCovers = (addr: string, dkim: string[]) => {
   const d = domainOf(addr);
@@ -407,7 +493,7 @@ async function storeImages(db: any, userId: string, orderId: string, items: Item
 // Diagnose ohne personenbezogene Daten: nur Ereignis, Gründe, Zähler, Domains
 const domainOf = (addr: string) => (addr.split("@")[1] ?? "").toLowerCase();
 const diag = (event: string, data: Record<string, unknown> = {}) =>
-  console.log(JSON.stringify({ fn: "inbound-order", v: 22, event, ...data }));
+  console.log(JSON.stringify({ fn: "inbound-order", v: 23, event, ...data }));
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -501,6 +587,88 @@ Deno.serve(async (req: Request) => {
     if (error) return json({ error: error.message }, 500);
     diag("verification_mail", { has_code: !!code, from_domain: domainOf(from) });
     return json({ ok: true, kind: "verification" });
+  }
+
+  // 3a) v23: Retouren- und Erstattungsmails – nie als neue Bestellung anlegen
+  const rk = returnKind(subject, text);
+  if (rk) {
+    const clean0 = readable(text);
+    const htmlText0 = html ? readable(html) : "";
+    const all = subject + "\n" + clean0 + (htmlText0 ? "\n" + htmlText0 : "");
+    const rShop0 = detectShop(origFrom + " " + subject + " " + text.slice(0, 1500));
+    const rShopName = rShop0.name === "Unbekannter Shop" ? (shopFromSender(origFrom, text) ?? rShop0.name) : rShop0.name;
+    const rNumber = parseOrderNumber(subject + " " + text) ?? parseOrderNumber(all);
+    const rAmount = rk === "refund" ? parseRefundAmount(all) : (parseAmount(clean0) ?? (htmlText0 ? parseAmount(htmlText0) : null));
+    const hit = await findOrderForReturn(db, u.userId, rNumber, rShopName, rAmount);
+    diag("return_mail", { kind: rk, matched: hit?.via ?? null, has_number: !!rNumber, has_amount: rAmount != null });
+    const now = new Date().toISOString();
+    if (!hit) {
+      await db.from("notifications").insert({
+        user_id: u.userId, type: "info",
+        title: rk === "refund" ? `Erstattung bei ${rShopName} erkannt` : `Retoure bei ${rShopName} erkannt`,
+        body: (rk === "refund" && rAmount != null ? `Betrag: ${rAmount.toFixed(2).replace(".", ",")} €. ` : "") +
+          "Returix konnte sie keiner Bestellung sicher zuordnen. Markiere die Bestellung bitte selbst über „Retoure“ bzw. „Geld erhalten“.",
+      });
+      return json({ ok: true, kind: rk === "refund" ? "refund_unmatched" : "return_unmatched" });
+    }
+    const o = hit.order;
+    const { data: rets } = await db.from("returns").select("id,status,refund_eur").eq("order_id", o.id).order("created_at", { ascending: false }).limit(1);
+    const ret = rets && rets[0];
+    if (rk === "return") {
+      if (!ret) {
+        const { error } = await db.from("returns").insert({
+          user_id: u.userId, order_id: o.id, reason: "Automatisch aus Retouren-Mail erkannt",
+          status: LABEL_RE.test(subject + " " + clean0.slice(0, 800)) ? "pending" : "sent",
+          refund_eur: o.amount_eur, returned_at: isoDay(new Date()),
+        });
+        if (error) return json({ error: error.message }, 500);
+      }
+      if (o.status !== "returned") await db.from("orders").update({ status: "returned", updated_at: now }).eq("id", o.id);
+      // Rücksende-Sendungsnummer als ausgehende Sendung merken (gleiche Nummer = gleiche Sendung)
+      const t = parseTracking(subject + "\n" + text + "\n" + html);
+      let tracked = false;
+      if (t.number) {
+        const { data: sh } = await db.from("shipments").select("id").eq("user_id", u.userId).eq("tracking_number", t.number).limit(1);
+        if (sh?.length) { await db.from("shipments").update({ order_id: o.id, updated_at: now }).eq("id", sh[0].id); tracked = true; }
+        else {
+          const { error } = await db.from("shipments").insert({
+            user_id: u.userId, order_id: o.id, label: `Retoure ${o.shop}: ${o.product_name}`.slice(0, 120),
+            carrier: t.carrier, tracking_number: t.number, direction: "outbound", status: "unterwegs",
+          });
+          tracked = !error;
+          if (error) diag("return_shipment_error", { msg: error.message });
+        }
+      }
+      if (!ret) await db.from("notifications").insert({
+        user_id: u.userId, order_id: o.id, type: "info",
+        title: `Retoure bei ${o.shop} erkannt`,
+        body: `„${o.product_name}“ ist jetzt als retourniert markiert. Returix verfolgt die Erstattung${o.amount_eur != null ? ` über ${Number(o.amount_eur).toFixed(2).replace(".", ",")} €` : ""}.` +
+          (tracked ? ` Sendungsnummer ${t.number} gespeichert.` : ""),
+      });
+      return json({ ok: true, kind: ret ? "return_known" : "return_recorded", order_id: o.id, matched: hit.via, tracked });
+    }
+    // Erstattung
+    const refund = rAmount ?? (ret?.refund_eur != null ? Number(ret.refund_eur) : o.amount_eur);
+    if (ret?.status === "refunded") return json({ ok: true, kind: "refund_known", order_id: o.id });
+    if (ret) {
+      const { error } = await db.from("returns").update({ status: "refunded", refund_eur: refund, updated_at: now }).eq("id", ret.id);
+      if (error) return json({ error: error.message }, 500);
+    } else {
+      const { error } = await db.from("returns").insert({
+        user_id: u.userId, order_id: o.id, reason: "Automatisch aus Erstattungs-Mail erkannt",
+        status: "refunded", refund_eur: refund, returned_at: isoDay(new Date()),
+      });
+      if (error) return json({ error: error.message }, 500);
+    }
+    if (o.status !== "returned") await db.from("orders").update({ status: "returned", updated_at: now }).eq("id", o.id);
+    const partial = refund != null && o.amount_eur != null && refund + 0.01 < Number(o.amount_eur);
+    await db.from("notifications").insert({
+      user_id: u.userId, order_id: o.id, type: "info",
+      title: `Erstattung von ${o.shop} erhalten`,
+      body: `${refund != null ? `${Number(refund).toFixed(2).replace(".", ",")} € für` : "Erstattung für"} „${o.product_name}“ erkannt und als erstattet markiert.` +
+        (partial ? ` Das ist weniger als der Bestellwert (${Number(o.amount_eur).toFixed(2).replace(".", ",")} €), vielleicht eine Teilerstattung.` : ""),
+    });
+    return json({ ok: true, kind: "refund_recorded", order_id: o.id, matched: hit.via });
   }
 
   // 3) Art der Mail
