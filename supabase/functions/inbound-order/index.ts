@@ -61,8 +61,8 @@ type Shop = { name: string; returnDays: number; saleDays?: number; rules?: Rule[
 
 // Amazon: seit 2024/2025/09-2026 für die meisten Kategorien nur noch 14 Tage (gesetzlicher Widerruf).
 // 30 Tage gibt es fast nur noch für Mode, Schuhe, Schmuck/Uhren, Sport. Deshalb Standard 14, Mode 30.
-const FASHION_RE = /\b(jeans|hose|shirt|t-shirt|bluse|kleid|rock|pullover|pulli|hoodie|sweatshirt|strickjacke|jacke|mantel|weste|blazer|sakko|anzug|socken|unterwäsche|boxershorts|bh|leggings|shorts|bikini|badeanzug|schuh|schuhe|sneaker|stiefel|sandalen|pumps|ballerinas|hausschuhe|mütze|schal|handschuhe|gürtel|armbanduhr|kette|ring|ohrringe|armband|sportbekleidung|trainingsanzug)\b/i;
-const ELECTRONICS_RE = /\b(smartphone|handy|iphone|tablet|ipad|laptop|notebook|kopfhörer|earbuds|kamera|konsole|playstation|xbox|nintendo|ladegerät|powerbank|smartwatch|fernseher|tv|monitor|drucker|router|elektronik)\b/i;
+const FASHION_RE = /\b(jeans|hose|shirt|t-shirt|bluse|kleid|rock|pullover|pulli|hoodie|sweatshirt|strickjacke|jacke|mantel|weste|blazer|sakko|anzug|socken|unterwäsche|boxershorts|bh|leggings|shorts|bikini|badeanzug|schuh|schuhe|sneaker|stiefel|sandalen|pumps|ballerinas|hausschuhe|mütze|schal|tuch|kopftuch|halstuch|handschuhe|gürtel|armbanduhr|kette|ring|ohrringe|armband|sportbekleidung|trainingsanzug)\b/i;
+const ELECTRONICS_RE = /\b(smartphone|handy|iphone|tablet|ipad|laptop|notebook|kopfhörer|earbuds|kamera|konsole|playstation|xbox|nintendo|ladegerät|powerbank|smartwatch|fernseher|monitor|drucker|router|elektronik)\b/i;
 const SHOP_MAP: Record<string, Shop> = {
   // Mode
   "zalando": { name: "Zalando", returnDays: 30 }, // seit 07.01.2025 30 statt 100 Tage; Sale gleiche Frist
@@ -243,15 +243,25 @@ function plausible(d: Date | null): Date | null {
 
 // Echtes Bestelldatum ermitteln
 function findOrderDate(text: string, fallbackRaw: unknown): { date: Date; source: string } {
-  const t = text.replace(/\r/g, "").replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ");
+  // v21: HTML wird mit Zeilenumbrüchen lesbar gemacht (Apple Mail/iCloud leitet als HTML ohne Umbrüche weiter)
+  const t = readable(text.replace(/\r/g, ""));
   // 1) Ausdrücklich genanntes Bestelldatum
   const o = t.match(/(?:bestelldatum|bestellt am|datum der bestellung|bestellung vom|bestellung aufgegeben am|order date|ordered on|order placed)\s*:?\s*([^\n]{4,50})/i);
   const d1 = plausible(o ? parseLooseDate(o[1]) : null);
   if (d1) return { date: d1, source: "bestelldatum" };
-  // 2) Datum im Kopf einer weitergeleiteten Nachricht
-  const f = t.match(/(?:weitergeleitete nachricht|forwarded message|ursprüngliche nachricht|original message|begin forwarded message|anfang der weitergeleiteten)[\s\S]{0,800}?(?:^|\n)\s*\*?(?:date|datum|gesendet|sent)\*?\s*:\s*([^\n]{4,80})/i);
-  const d2 = plausible(f ? parseLooseDate(f[1]) : null);
-  if (d2) return { date: d2, source: "weiterleitung" };
+  // 2) Datum im Kopf einer weitergeleiteten Nachricht (Gmail, Apple Mail, Outlook, GMX/Web.de)
+  const marker = t.search(/weitergeleitete nachricht|forwarded message|ursprüngliche nachricht|original message|begin forwarded message|anfang der weitergeleiteten|weitergeleitete e-mail/i);
+  if (marker >= 0) {
+    const head = t.slice(marker, marker + 1200);
+    const f = head.match(/(?:^|\n|\s)\*?(?:date|datum|gesendet|sent)\*?\s*:\s*\*?\s*([^\n]{4,80})/i);
+    const d2 = plausible(f ? parseLooseDate(f[1]) : null);
+    if (d2) return { date: d2, source: "weiterleitung" };
+    // Rückfall: erstes plausibles Datum direkt nach dem Weiterleitungs-Hinweis
+    for (const line of head.split("\n").slice(0, 15)) {
+      const d3 = plausible(parseLooseDate(line));
+      if (d3) return { date: d3, source: "weiterleitung" };
+    }
+  }
   // 3) Datum der Mail selbst
   return { date: mailDate(fallbackRaw), source: "maildatum" };
 }
@@ -351,7 +361,7 @@ async function findUser(db: any, emails: string[]): Promise<Match | null> {
 // Diagnose ohne personenbezogene Daten: nur Ereignis, Gründe, Zähler, Domains
 const domainOf = (addr: string) => (addr.split("@")[1] ?? "").toLowerCase();
 const diag = (event: string, data: Record<string, unknown> = {}) =>
-  console.log(JSON.stringify({ fn: "inbound-order", v: 20, event, ...data }));
+  console.log(JSON.stringify({ fn: "inbound-order", v: 21, event, ...data }));
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -460,7 +470,8 @@ Deno.serve(async (req: Request) => {
   // v19/v20: Frist bestimmen – 1) ausdrücklich in der Mail, 2) Produktart, 3) Sale, 4) Shop-Standard.
   // Bei mehreren passenden Regeln gewinnt die kürzere (lieber zu früh erinnern als zu spät).
   const sale = !!shop.saleDays && isSaleOrder(subject, text);
-  const hay = subject + "\n" + readable(text);
+  // v21: Produktart nur aus Betreff und Mailanfang lesen – Fußzeilen (z. B. Amazon-Werbung für Handys) verfälschen sonst
+  const hay = subject + "\n" + readable(text).slice(0, 2500);
   const matched = (shop.rules ?? []).filter((r) => r.re.test(hay));
   let days = shop.returnDays;
   let reason = "";
