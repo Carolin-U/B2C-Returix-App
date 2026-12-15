@@ -385,6 +385,10 @@
     }
     .settings-input:focus { border-color: var(--ink); background: var(--white); }
     .settings-inline { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .settings-toggle { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }
+    .settings-toggle input { width: 18px; height: 18px; margin-top: 1px; accent-color: var(--ink); flex-shrink: 0; cursor: pointer; }
+    .settings-toggle .settings-row-title, .settings-toggle .settings-row-desc { display: block; }
+    .settings-toggle .settings-row-desc { margin-bottom: 0; }
     .form-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 
     /* ── Modal ── */
@@ -799,6 +803,19 @@
           <div class="settings-row-title">Plan</div>
           <div class="settings-row-desc" id="profile-plan-desc">—</div>
           <button class="btn-secondary" id="profile-plan-btn" onclick="openPremiumModal()">Premium ansehen</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-label">Erinnerungen</div>
+        <div class="settings-row">
+          <label class="settings-toggle">
+            <input type="checkbox" id="profile-reminders" onchange="saveReminderSetting()">
+            <span>
+              <span class="settings-row-title">Erinnerung per Mail vor Fristablauf</span>
+              <span class="settings-row-desc" id="profile-reminders-desc">—</span>
+            </span>
+          </label>
         </div>
       </div>
 
@@ -1279,14 +1296,25 @@ db.auth.onAuthStateChange(async (event, session) => {
   }
   if (session?.user) {
     state.user = session.user;
-    await enterApp();
+    // Supabase-Aufrufe nicht direkt im Auth-Callback abwarten (Auth-Lock), sondern danach starten.
+    setTimeout(() => enterApp(), 0);
   } else if (event === 'SIGNED_OUT') {
     showScreen('auth');
   }
 });
 
 // ═══════════════ DATEN LADEN ═══════════════
-async function enterApp() {
+// Login, Seitenstart und Auth-Events rufen enterApp teils gleichzeitig auf.
+// Pro Nutzer läuft es nur einmal, sonst überholen sich Profil-Laden und Alias-Vergabe.
+let enterAppRun = null;
+function enterApp() {
+  const uid = state.user?.id;
+  if (enterAppRun && enterAppRun.uid === uid) return enterAppRun.promise;
+  const promise = enterAppOnce().catch(e => { enterAppRun = null; console.error(e); });
+  enterAppRun = { uid, promise };
+  return promise;
+}
+async function enterAppOnce() {
   showScreen('app');
   $('user-badge').textContent = state.user.email;
   await loadProfile();
@@ -1300,13 +1328,19 @@ async function enterApp() {
 const FORWARD_DOMAIN = 'in.returix.de';
 const ob = () => state.profile?.onboarding || {};
 
+// Die Adresse wird nur vergeben, solange in der Datenbank noch keine steht (.is(null)).
+// So kann ein unvollständig geladenes Profil eine bestehende Adresse nie überschreiben.
 async function ensureAlias() {
-  if (state.profile?.forward_alias) return;
+  if (!state.profile?.id || state.profile.forward_alias) return;
   for (let i = 0; i < 3; i++) {
     const alias = Array.from(crypto.getRandomValues(new Uint8Array(6)), b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
-    const { error } = await db.from('profiles').update({ forward_alias: alias }).eq('id', state.user.id);
-    if (!error) { state.profile.forward_alias = alias; return; }
+    const { data, error } = await db.from('profiles').update({ forward_alias: alias })
+      .eq('id', state.user.id).is('forward_alias', null).select('forward_alias');
+    if (!error && data?.length) { state.profile.forward_alias = data[0].forward_alias; return; }
+    if (!error) break; // schon gesetzt (z. B. von einem anderen Tab) → unten neu lesen
   }
+  const { data } = await db.from('profiles').select('forward_alias').eq('id', state.user.id).maybeSingle();
+  if (data?.forward_alias) state.profile.forward_alias = data.forward_alias;
 }
 const aliasAddress = () => state.profile?.forward_alias ? `${state.profile.forward_alias}@${FORWARD_DOMAIN}` : '—';
 
@@ -1559,12 +1593,16 @@ function renderChecklist() {
   </div>`;
 }
 async function loadProfile() {
-  let { data } = await db.from('profiles').select('*').eq('id', state.user.id).maybeSingle();
+  const sel = () => db.from('profiles').select('*').eq('id', state.user.id).maybeSingle();
+  let { data } = await sel();
   if (!data) {
     const name = state.user.user_metadata?.name || '';
     const ins = await db.from('profiles').insert({ id: state.user.id, email: state.user.email, name }).select().single();
     data = ins.data;
+    // 409 = Profil existiert doch schon (erste Abfrage kam leer zurück) → noch einmal lesen
+    if (!data) ({ data } = await sel());
   }
+  // Ohne echtes Profil (ohne id) wird keine Weiterleitungsadresse vergeben, siehe ensureAlias
   state.profile = data || { plan: 'free' };
 }
 async function loadAll() {
@@ -1635,14 +1673,12 @@ const PREM_SLIDES = [
     </svg>`,
   },
   {
-    title: 'Erinnert. Dreimal.',
-    desc: '7, 3 und 1 Tag vor jedem Fristablauf meldet sich Returix — bis nichts mehr anbrennen kann.',
-    note: 'Free: eine Erinnerung, 3 Tage vorher',
+    title: 'Erinnert. Rechtzeitig.',
+    desc: '3 Tage und 1 Tag vor jedem Fristablauf meldet sich Returix per Mail — bis nichts mehr anbrennen kann.',
+    note: 'Auch in Free enthalten',
     illu: `<svg viewBox="0 0 340 120" xmlns="http://www.w3.org/2000/svg">
       <line x1="30" y1="78" x2="310" y2="78" stroke="var(--stone-dark)" stroke-width="2"/>
       <g font-family="Roboto" font-size="10" text-anchor="middle">
-        <g transform="translate(80,50)"><circle r="16" fill="var(--green-l)"/><path d="M0-6a5 5 0 0 1 5 5c0 4 2 5 2 6h-14c0-1 2-2 2-6a5 5 0 0 1 5-5z" fill="var(--green)"/><circle cx="0" cy="7" r="1.6" fill="var(--green)"/></g>
-        <text x="80" y="98" fill="var(--warm-grey)" font-weight="500">7 Tage</text><circle cx="80" cy="78" r="3.5" fill="var(--green)"/>
         <g transform="translate(170,50)"><circle r="16" fill="var(--amber-l)"/><path d="M0-6a5 5 0 0 1 5 5c0 4 2 5 2 6h-14c0-1 2-2 2-6a5 5 0 0 1 5-5z" fill="var(--amber)"/><circle cx="0" cy="7" r="1.6" fill="var(--amber)"/></g>
         <text x="170" y="98" fill="var(--warm-grey)" font-weight="500">3 Tage</text><circle cx="170" cy="78" r="3.5" fill="var(--amber)"/>
         <g transform="translate(260,50)"><circle r="16" fill="var(--red-l)"/><path d="M0-6a5 5 0 0 1 5 5c0 4 2 5 2 6h-14c0-1 2-2 2-6a5 5 0 0 1 5-5z" fill="var(--red)"/><circle cx="0" cy="7" r="1.6" fill="var(--red)"/></g>
@@ -2260,6 +2296,17 @@ function renderProfile() {
   $('fit-weight').value = state.profile?.weight_kg ?? '';
   $('fit-size').value = state.profile?.clothing_size ?? '';
   $('fit-shoe').value = state.profile?.shoe_size ?? '';
+  $('profile-reminders').checked = state.profile?.reminder_emails !== false;
+  $('profile-reminders-desc').textContent = isPremium()
+    ? 'Wir schreiben dir 3 Tage und 1 Tag bevor eine Rückgabefrist abläuft. Behaltene oder retournierte Bestellungen lösen keine Mail aus.'
+    : 'Wir schreiben dir 3 Tage und 1 Tag bevor eine Rückgabefrist abläuft. Behaltene oder retournierte Bestellungen lösen keine Mail aus.';
+}
+async function saveReminderSetting() {
+  const on = $('profile-reminders').checked;
+  const { error } = await db.from('profiles').update({ reminder_emails: on, updated_at: new Date().toISOString() }).eq('id', state.user.id);
+  if (error) { toast('Fehler: ' + error.message); $('profile-reminders').checked = !on; return; }
+  state.profile.reminder_emails = on;
+  toast(on ? 'Erinnerungen per Mail sind an.' : 'Erinnerungen per Mail sind aus.');
 }
 async function saveProfile() {
   const name = $('profile-name').value.trim();
@@ -2284,6 +2331,18 @@ async function saveFitProfile() {
 }
 
 // ═══════════════ INIT ═══════════════
+// Rückkehr vom Abmelde-Link in der Erinnerungsmail
+(() => {
+  const q = new URLSearchParams(location.search);
+  const v = q.get('erinnerungen');
+  if (!v) return;
+  setTimeout(() => toast(v === 'aus'
+    ? 'Du bekommst keine Erinnerungsmails mehr. Im Profil kannst du sie wieder einschalten.'
+    : 'Der Abmelde-Link war ungültig. Du kannst Erinnerungen im Profil ausschalten.'), 400);
+  q.delete('erinnerungen');
+  history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash);
+})();
+
 (async () => {
   const { data: { session } } = await db.auth.getSession();
   if (session?.user) { state.user = session.user; await enterApp(); }

@@ -1,4 +1,9 @@
-// Returix — Inbound-Order v13 (Strato-Variante)
+// Returix — Inbound-Order v17 (Strato-Variante)
+// Neu in v17: Ohne bekannte Returix-Adresse wird nur noch über einen per DKIM bestätigten Absender
+//   zugeordnet (Fälschungsschutz). Nicht sicher zuordenbare Mails → kind "held"; das Abhol-Skript
+//   legt sie im Ordner "Returix-nicht-zugeordnet" ab, statt sie zu löschen.
+// Neu in v16: "Ihre Lieferung zu Auftrag …" (z. B. Thalia) wird als Versandmail erkannt.
+// Neu in v15: Frühere persönliche Adressen bleiben gültig (Tabelle profile_aliases).
 // Neu in v13: Neue Bestellungen mit bereits abgelaufener Rückgabefrist werden NICHT mehr angelegt
 //   (nur aktive Bestellungen zählen; alte Mails, die z. B. durch einen Filter nachträglich weitergeleitet
 //   werden, landen nicht im Dashboard). Bereits bekannte Bestellungen werden weiter aktualisiert.
@@ -77,8 +82,8 @@ function shopFromSender(origFrom: string, text: string): string | null {
   return null;
 }
 
-const ORDER_RE = /bestell|order|bestätigung|confirmation|vielen dank für (deinen|ihren) (ein)?kauf|versandbestätigung/i;
-const SHIP_RE = /versandbestätigung|versendet|verschickt|ist unterwegs|auf dem weg|shipped|dispatched|zugestellt|geliefert|delivered/i;
+const ORDER_RE = /bestell|auftrag|order|bestätigung|confirmation|vielen dank für (deinen|ihren) (ein)?kauf|versandbestätigung/i;
+const SHIP_RE = /versandbestätigung|ihre lieferung|deine lieferung|versendet|verschickt|ist unterwegs|auf dem weg|shipped|dispatched|zugestellt|geliefert|delivered/i;
 const DAY_MS = 86400000;
 
 function detectShop(hint: string): { name: string; returnDays: number } {
@@ -211,13 +216,24 @@ function gmailForwarding(from: string, subject: string, text: string): { code: s
   return { code, link, emails };
 }
 
+// v17: Ist die Absenderadresse durch eine gültige DKIM-Signatur ihrer Domain gedeckt?
+const dkimCovers = (addr: string, dkim: string[]) => {
+  const d = domainOf(addr);
+  return !!d && dkim.some((k) => d === k || d.endsWith("." + k));
+};
+
 type Match = { userId: string; matched: string; via: "alias" | "email" };
 
 // v12: Nutzer über persönlichen Alias finden. Fehler (z. B. Spalte fehlt) → null, dann greift der Rückfall.
 // deno-lint-ignore no-explicit-any
 async function findUserByAlias(db: any, alias: string | null, candidates: string[]): Promise<Match | null> {
   if (!alias) return null;
-  const { data, error } = await db.from("profiles").select("id").eq("forward_alias", alias).limit(1);
+  let { data, error } = await db.from("profiles").select("id").eq("forward_alias", alias).limit(1);
+  if (!error && (!data || !data.length)) {
+    // v15: frühere Adressen einer Person bleiben gültig (Tabelle profile_aliases)
+    const old = await db.from("profile_aliases").select("user_id").eq("alias", alias).limit(1);
+    if (!old.error && old.data?.length) data = [{ id: old.data[0].user_id }];
+  }
   if (error || !data || !data.length) return null;
   // Aus welchem Postfach kam die Mail? Erste private Adresse unter den Kandidaten, sonst der Alias selbst.
   const mailbox = candidates.find((c) => isPersonal(c.split("@")[1] ?? "") && !c.endsWith("@returix.de") && !c.endsWith("@" + ALIAS_DOMAIN));
@@ -238,7 +254,7 @@ async function findUser(db: any, emails: string[]): Promise<Match | null> {
 // Diagnose ohne personenbezogene Daten: nur Ereignis, Gründe, Zähler, Domains
 const domainOf = (addr: string) => (addr.split("@")[1] ?? "").toLowerCase();
 const diag = (event: string, data: Record<string, unknown> = {}) =>
-  console.log(JSON.stringify({ fn: "inbound-order", v: 13, event, ...data }));
+  console.log(JSON.stringify({ fn: "inbound-order", v: 17, event, ...data }));
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -254,6 +270,7 @@ Deno.serve(async (req: Request) => {
 
   let candidates: string[] = [], subject = "", text = "", origFrom = "", from = "", rawDate: unknown = null;
   let alias: string | null = null;
+  let dkim: string[] = [];
   try {
     const b = await req.json();
     from = String(b.from ?? "");
@@ -266,6 +283,7 @@ Deno.serve(async (req: Request) => {
     subject = String(b.subject ?? "");
     text = String(b.text ?? "").slice(0, 20000);
     rawDate = b.date ?? null;
+    dkim = Array.isArray(b.dkim_domains) ? b.dkim_domains.map((d: unknown) => String(d).toLowerCase()) : [];
   } catch {
     return new Response("Bad request body", { status: 400 });
   }
@@ -275,7 +293,7 @@ Deno.serve(async (req: Request) => {
   // 1) Gmail-Bestätigungscode → als Hinweis in die App
   diag("received", {
     from_domain: domainOf(from), candidates: candidates.length, has_alias: !!alias,
-    subject_len: subject.length, text_len: text.length, has_date: rawDate != null,
+    subject_len: subject.length, text_len: text.length, has_date: rawDate != null, dkim: dkim.length,
   });
   if (isGmailForwardingMail(from, subject) && !gmailForwarding(from, subject, text)) {
     diag("gmail_code_not_found", { subject_shape: masked(subject), text_start_shape: masked(text).slice(0, 120) });
@@ -283,10 +301,12 @@ Deno.serve(async (req: Request) => {
   }
   const gm = gmailForwarding(from, subject, text);
   if (gm) {
-    const u = (await findUserByAlias(db, alias, gm.emails)) ?? (await findUser(db, gm.emails));
+    // Ohne bekannte Adresse nur, wenn die Mail nachweislich von Google signiert ist
+    const googleSigned = dkim.some((d) => d === "google.com" || d.endsWith(".google.com"));
+    const u = (await findUserByAlias(db, alias, gm.emails)) ?? (googleSigned ? await findUser(db, gm.emails) : null);
     if (!u) {
-      diag("gmail_unassigned", { has_alias: !!alias, emails_found: gm.emails.length, domains: [...new Set(gm.emails.map(domainOf))] });
-      return json({ skipped: "Gmail-Bestätigung keinem Konto zugeordnet" }, 409); // Mail bleibt liegen
+      diag("gmail_unassigned", { has_alias: !!alias, google_signed: googleSigned, emails_found: gm.emails.length });
+      return json({ kind: "held", skipped: "Gmail-Bestätigung keinem Konto sicher zuzuordnen" });
     }
     diag("gmail_assigned", { via: u.via, has_code: !!gm.code, has_link: !!gm.link });
     const { error } = await db.from("notifications").insert({
@@ -304,10 +324,12 @@ Deno.serve(async (req: Request) => {
 
   // 2) Nutzer zuordnen: zuerst persönlicher Alias, sonst Absender-/Konto-Adressen
   if (!alias && !candidates.length) return new Response("Absender fehlt", { status: 400 });
-  const u = (await findUserByAlias(db, alias, candidates)) ?? (await findUser(db, candidates));
+  // Rückfall nur über die Absenderadresse, und nur wenn deren Domain per DKIM bestätigt ist
+  const verifiedFrom = emailsIn(from).filter((a) => dkimCovers(a, dkim));
+  const u = (await findUserByAlias(db, alias, candidates)) ?? (await findUser(db, verifiedFrom));
   if (!u) {
-    diag("unassigned", { has_alias: !!alias, candidate_domains: [...new Set(candidates.map(domainOf))] });
-    return json({ skipped: "Absender keinem Konto zugeordnet" });
+    diag("unassigned", { has_alias: !!alias, from_verified: verifiedFrom.length > 0, from_domain: domainOf(from) });
+    return json({ kind: "held", skipped: "Absender keinem Konto sicher zuzuordnen" });
   }
   diag("assigned", { via: u.via });
 
@@ -367,7 +389,7 @@ Deno.serve(async (req: Request) => {
     diag("skipped_expired");
     return json({ ok: true, kind: "skipped_expired" }); // 200 → Abhol-Skript löscht die Mail
   }
-  const product = subject.replace(/^((re|aw|fwd?|wg):\s*)+/i, "")
+  const product = subject.replace(/^((re|aw|fwd?|wg|wtr):\s*)+/i, "")
     .replace(/bestellbestätigung|versandbestätigung|ihre bestellung|deine bestellung|order confirmation/gi, "")
     .replace(/[-–—:|]+/g, " ").trim().slice(0, 120) || `Bestellung bei ${shop.name}`;
 
