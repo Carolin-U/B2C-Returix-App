@@ -1,4 +1,11 @@
-// Returix — Inbound-Order v20 (Strato-Variante)
+// Returix — Inbound-Order v22 (Strato-Variante)
+// Neu in v22: Die einzelnen Artikel (Name, Größe/Farbe, Menge, Preis, Produktfoto) werden aus dem HTML der
+//   Bestellmail gelesen (items.ts) und in orders.items gespeichert. Fotos werden einmal vom Shop geladen und
+//   in den privaten Storage-Bucket „order-images“ kopiert (Ordner = Nutzer-ID), damit die App keine Bilder
+//   von Shop-Servern nachlädt. Wird eine bekannte Bestellung ohne Artikel erneut weitergeleitet, werden die
+//   Artikel nachgetragen. Das Abhol-Skript (V7) schickt dafür zusätzlich "html".
+// Neu in v21: Bestelldatum aus weitergeleiteten HTML-Mails (Apple Mail), Produktart nur aus Betreff und Mailanfang,
+//   Tücher zählen als Mode.
 // Neu in v20: Viel größere Shop-Tabelle (Stand 12/2026) mit Sale-Fristen (H&M-Gruppe) und Produktarten
 //   (z. B. Amazon: meist 14 Tage, Mode 30). Steht die Frist ausdrücklich in der Mail („Rückgabe bis …“),
 //   gilt diese. Unbekannte Shops: „30 Tage Rückgaberecht“ aus der Mail, sonst 14 Tage.
@@ -46,6 +53,7 @@
 // Die Rohmail wird NICHT gespeichert.
 // Auth: Header "x-inbound-secret" ODER ?secret= muss INBOUND_SECRET entsprechen.
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { extractItems, extractItemsFromText, type Item, summaryName } from "./items.ts";
 
 const ALIAS_DOMAIN = "in.returix.de";
 
@@ -358,10 +366,48 @@ async function findUser(db: any, emails: string[]): Promise<Match | null> {
   return null;
 }
 
+// v22: Produktfotos einmal vom Shop laden und privat speichern (Bucket order-images, Ordner = Nutzer-ID).
+// Nur https, keine IP-Adressen/lokalen Hosts, nur Bilder bis 2 MB, höchstens 8 Fotos je Bestellung.
+// Die Original-URL wird danach verworfen; ohne Kopie bleibt der Artikel ohne Foto.
+const IMG_TYPES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/avif": "avif" };
+// deno-lint-ignore no-explicit-any
+async function storeImages(db: any, userId: string, orderId: string, items: Item[]): Promise<Item[]> {
+  const out: Item[] = [];
+  let n = 0;
+  for (const [i, it] of items.entries()) {
+    const { image_url, ...rest } = it;
+    const item: Item = { ...rest };
+    if (image_url && n < 8) {
+      try {
+        const u = new URL(image_url);
+        const host = u.hostname.toLowerCase();
+        const blocked = u.protocol !== "https:" || /^[\d.]+$/.test(host) || host.includes(":") || host === "localhost" ||
+          host.endsWith(".local") || host.endsWith(".internal") || !host.includes(".");
+        if (!blocked) {
+          const res = await fetch(u, { redirect: "follow", signal: AbortSignal.timeout(6000), headers: { "Accept": "image/*" } });
+          const type = (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+          const len = Number(res.headers.get("content-length") ?? 0);
+          if (res.ok && IMG_TYPES[type] && len <= 2_000_000) {
+            const buf = new Uint8Array(await res.arrayBuffer());
+            if (buf.byteLength > 1500 && buf.byteLength <= 2_000_000) {
+              const path = `${userId}/${orderId}/${i}.${IMG_TYPES[type]}`;
+              const { error } = await db.storage.from("order-images").upload(path, buf, { contentType: type, upsert: true });
+              if (!error) { item.image_path = path; n++; }
+            }
+          } else await res.body?.cancel();
+        }
+      } catch { /* Foto nicht ladbar → Artikel ohne Foto */ }
+    }
+    out.push(item);
+  }
+  diag("images", { tried: items.filter((x) => x.image_url).length, stored: n });
+  return out;
+}
+
 // Diagnose ohne personenbezogene Daten: nur Ereignis, Gründe, Zähler, Domains
 const domainOf = (addr: string) => (addr.split("@")[1] ?? "").toLowerCase();
 const diag = (event: string, data: Record<string, unknown> = {}) =>
-  console.log(JSON.stringify({ fn: "inbound-order", v: 21, event, ...data }));
+  console.log(JSON.stringify({ fn: "inbound-order", v: 22, event, ...data }));
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -378,6 +424,7 @@ Deno.serve(async (req: Request) => {
   let candidates: string[] = [], subject = "", text = "", origFrom = "", from = "", rawDate: unknown = null;
   let alias: string | null = null;
   let dkim: string[] = [];
+  let html = "";
   try {
     const b = await req.json();
     from = String(b.from ?? "");
@@ -390,6 +437,7 @@ Deno.serve(async (req: Request) => {
     subject = String(b.subject ?? "");
     text = String(b.text ?? "").slice(0, 20000);
     rawDate = b.date ?? null;
+    html = String(b.html ?? "").slice(0, 400000);
     dkim = Array.isArray(b.dkim_domains) ? b.dkim_domains.map((d: unknown) => String(d).toLowerCase()) : [];
   } catch {
     return new Response("Bad request body", { status: 400 });
@@ -443,12 +491,12 @@ Deno.serve(async (req: Request) => {
   // v18: Freischalt-/Bestätigungsmails (z. B. freenet-Weiterleitung) → Hinweis mit Code, keine Bestellung
   if (VERIFY_RE.test(subject)) {
     const code = findVerifyCode(text);
-    const readable = text.replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, 1500);
+    const readableText = text.replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, 1500);
     const { error } = await db.from("notifications").insert({
       user_id: u.userId,
       type: "info",
       title: code ? `Bestätigungscode: ${code}` : `Bestätigungsmail: ${subject.slice(0, 80)}`,
-      body: readable,
+      body: readableText,
     });
     if (error) return json({ error: error.message }, 500);
     diag("verification_mail", { has_code: !!code, from_domain: domainOf(from) });
@@ -497,14 +545,27 @@ Deno.serve(async (req: Request) => {
   const expired = deadline < isoDay(new Date());
   diag("date", { source: dateSource, expired, sale });
   const clean = readable(text);
-  const orderNumber = parseOrderNumber(subject + " " + text) ?? parseOrderNumber(subject + "\n" + clean);
+  const htmlText = html ? readable(html) : "";
+  const orderNumber = parseOrderNumber(subject + " " + text) ?? parseOrderNumber(subject + "\n" + clean) ??
+    (htmlText ? parseOrderNumber(subject + "\n" + htmlText) : null);
+  // v22: bestellte Artikel (mit Foto-URL) aus dem HTML, sonst einfache Textzeilen
+  let items: Item[] = extractItems(html || (/<img\b/i.test(text) ? text : ""), shop.name);
+  if (!items.length) items = extractItemsFromText(clean);
+  diag("items", { count: items.length, with_image: items.filter((i) => i.image_url).length });
 
   // 4) Schon bekannt? Dann nicht doppelt anlegen; Versandmail verlängert nur die Frist.
   if (orderNumber) {
-    const { data: found } = await db.from("orders").select("id,return_deadline,order_date")
+    const { data: found } = await db.from("orders").select("id,return_deadline,order_date,items")
       .eq("user_id", u.userId).eq("order_number", orderNumber).limit(1);
     const existing = found && found[0];
     if (existing) {
+      // v22: Artikel nachtragen, wenn die Bestellung noch keine hat (z. B. vor v22 angelegt)
+      if (items.length && !(Array.isArray(existing.items) && existing.items.length)) {
+        const stored = await storeImages(db, u.userId, existing.id, items);
+        const upd: Record<string, unknown> = { items: stored, product_name: summaryName(stored), updated_at: new Date().toISOString() };
+        await db.from("orders").update(upd).eq("id", existing.id);
+        diag("items_added");
+      }
       // Korrektur: echtes Bestelldatum gefunden, gespeichertes weicht ab (z. B. aus v9 falsch angelegt)
       if (!isShipping && dateSource !== "maildatum" && String(existing.order_date) !== isoDay(date)) {
         const { error } = await db.from("orders").update({
@@ -549,7 +610,9 @@ Deno.serve(async (req: Request) => {
   const product = subject.replace(/^((re|aw|fwd?|wg|wtr):\s*)+/i, "")
     .replace(/bestellbestätigung|versandbestätigung|bestellstatus|bestellung (ist )?(bestätigt|eingegangen)|ihre bestellung|deine bestellung|order confirmation|vielen dank|danke/gi, "")
     .replace(/[-–—:|!,.]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
-  const productName = product.length >= 3 ? product : `Bestellung bei ${shop.name}`;
+  const productName = summaryName(items) ?? (product.length >= 3 ? product : `Bestellung bei ${shop.name}`);
+  const itemSum = items.length && items.every((i) => i.price !== undefined)
+    ? Math.round(items.reduce((s, i) => s + i.price!, 0) * 100) / 100 : null;
 
   const { data: order, error } = await db.from("orders").insert({
     user_id: u.userId,
@@ -557,12 +620,18 @@ Deno.serve(async (req: Request) => {
     product_name: productName,
     order_date: isoDay(date),
     return_deadline: deadline,
-    amount_eur: parseAmount(text) ?? parseAmount(clean),
+    amount_eur: parseAmount(text) ?? parseAmount(clean) ?? (htmlText ? parseAmount(htmlText) : null) ?? itemSum,
     order_number: orderNumber,
     source_email: u.matched,
     status: expired ? "expired" : "active",
   }).select("id").single();
   if (error) return json({ error: error.message }, 500);
+  // v22: Fotos kopieren und Artikel speichern (Fehler hier verhindern die Bestellung nicht)
+  if (items.length) {
+    const stored = await storeImages(db, u.userId, order.id, items);
+    const { error: e2 } = await db.from("orders").update({ items: stored }).eq("id", order.id);
+    if (e2) diag("items_save_failed");
+  }
 
   await db.from("notifications").insert({
     user_id: u.userId,
