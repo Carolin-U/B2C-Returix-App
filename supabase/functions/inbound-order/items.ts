@@ -32,7 +32,7 @@ const decode = (s: string) => s.replace(/&nbsp;|&#160;/gi, " ").replace(/&euro;|
   .replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'").replace(/&auml;/g, "ä").replace(/&ouml;/g, "ö").replace(/&uuml;/g, "ü")
   .replace(/&Auml;/g, "Ä").replace(/&Ouml;/g, "Ö").replace(/&Uuml;/g, "Ü").replace(/&szlig;/g, "ß").replace(/&times;/g, "×")
   .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(+n)).replace(/&[a-z]+;/gi, " ")
-  .replace(/[­​-‍⁠﻿]/g, "");
+  .replace(/[\u00ad\u200b-\u200d\u2060\ufeff]/g, "");
 
 export function parsePrice(s: string): number | undefined {
   const m = s.match(PRICE_RE);
