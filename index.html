@@ -1688,13 +1688,14 @@ async function loadItemImages() {
   for (const d of data || []) if (d.signedUrl && d.path) state.imgUrls[d.path] = d.signedUrl;
 }
 const orderItems = (o) => Array.isArray(o?.items) ? o.items : [];
-const itemImg = (i) => i?.image_path ? state.imgUrls?.[i.image_path] : null;
+// Eigene Kopie (signierte URL) bevorzugt; sonst das Foto direkt vom Shop (nur https).
+const itemImg = (i) => (i?.image_path && state.imgUrls?.[i.image_path]) || (/^https:\/\//i.test(i?.image_url || '') ? i.image_url : null);
 // Kleines Vorschaubild für die Liste (erstes Foto, Zähler bei mehreren Artikeln)
 function orderThumb(o) {
   const items = orderItems(o);
   const first = items.find(itemImg);
   if (!first) return '';
-  return `<div class="order-thumb-wrap"><img class="order-thumb" src="${esc(itemImg(first))}" alt="" loading="lazy">${items.length > 1 ? `<span class="order-thumb-more">${items.length}</span>` : ''}</div>`;
+  return `<div class="order-thumb-wrap"><img class="order-thumb" src="${esc(itemImg(first))}" alt="" loading="lazy" referrerpolicy="no-referrer">${items.length > 1 ? `<span class="order-thumb-more">${items.length}</span>` : ''}</div>`;
 }
 // Kurzliste „Pullover 19,99 € · Jeans 59,98 €“
 const itemsLine = (o) => orderItems(o).map(i => `${i.qty > 1 ? i.qty + '× ' : ''}${i.name}${i.price != null ? ' ' + fmtEur(i.price) : ''}`).join(' · ');
@@ -1713,7 +1714,7 @@ function openOrderDetail(id) {
   const noImg = `<div class="od-noimg"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg></div>`;
   $('od-items').innerHTML = items.length ? `<div class="od-items">${items.map(i => `
       <div class="od-item">
-        ${itemImg(i) ? `<img src="${esc(itemImg(i))}" alt="">` : noImg}
+        ${itemImg(i) ? `<img src="${esc(itemImg(i))}" alt="" loading="lazy" referrerpolicy="no-referrer">` : noImg}
         <div class="od-item-main">
           <div class="od-item-name">${esc(i.name)}</div>
           ${(i.variant || i.qty) ? `<div class="od-item-sub">${[i.variant, i.qty ? 'Menge ' + i.qty : ''].filter(Boolean).map(esc).join(' · ')}</div>` : ''}

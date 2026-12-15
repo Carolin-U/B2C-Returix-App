@@ -1,4 +1,6 @@
-// Returix — Inbound-Order v22 (Strato-Variante)
+// Returix — Inbound-Order v23 (Strato-Variante)
+// Neu in v23: Lässt sich ein Produktfoto nicht kopieren (Asos blockiert Server), bleibt seine https-URL im
+//   Artikel und die App lädt es direkt vom Shop.
 // Neu in v22: Die einzelnen Artikel (Name, Größe/Farbe, Menge, Preis, Produktfoto) werden aus dem HTML der
 //   Bestellmail gelesen (items.ts) und in orders.items gespeichert. Fotos werden einmal vom Shop geladen und
 //   in den privaten Storage-Bucket „order-images“ kopiert (Ordner = Nutzer-ID), damit die App keine Bilder
@@ -368,7 +370,8 @@ async function findUser(db: any, emails: string[]): Promise<Match | null> {
 
 // v22: Produktfotos einmal vom Shop laden und privat speichern (Bucket order-images, Ordner = Nutzer-ID).
 // Nur https, keine IP-Adressen/lokalen Hosts, nur Bilder bis 2 MB, höchstens 8 Fotos je Bestellung.
-// Die Original-URL wird danach verworfen; ohne Kopie bleibt der Artikel ohne Foto.
+// Mit Kopie wird die Original-URL verworfen. Klappt die Kopie nicht (z. B. Asos blockiert Server-Abrufe),
+// bleibt die https-URL stehen und die App lädt das Foto direkt vom Shop (v23).
 const IMG_TYPES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/avif": "avif" };
 // deno-lint-ignore no-explicit-any
 async function storeImages(db: any, userId: string, orderId: string, items: Item[]): Promise<Item[]> {
@@ -398,6 +401,7 @@ async function storeImages(db: any, userId: string, orderId: string, items: Item
         }
       } catch { /* Foto nicht ladbar → Artikel ohne Foto */ }
     }
+    if (!item.image_path && image_url && /^https:\/\//i.test(image_url)) item.image_url = image_url;
     out.push(item);
   }
   diag("images", { tried: items.filter((x) => x.image_url).length, stored: n });
@@ -407,7 +411,7 @@ async function storeImages(db: any, userId: string, orderId: string, items: Item
 // Diagnose ohne personenbezogene Daten: nur Ereignis, Gründe, Zähler, Domains
 const domainOf = (addr: string) => (addr.split("@")[1] ?? "").toLowerCase();
 const diag = (event: string, data: Record<string, unknown> = {}) =>
-  console.log(JSON.stringify({ fn: "inbound-order", v: 22, event, ...data }));
+  console.log(JSON.stringify({ fn: "inbound-order", v: 23, event, ...data }));
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
