@@ -489,12 +489,12 @@ Deno.serve(async (req: Request) => {
   // v18: Freischalt-/Bestätigungsmails (z. B. freenet-Weiterleitung) → Hinweis mit Code, keine Bestellung
   if (VERIFY_RE.test(subject)) {
     const code = findVerifyCode(text);
-    const readable = text.replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, 1500);
+    const readableText = text.replace(/<[^>]+>/g, " ").replace(/&nbsp;/gi, " ").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, 1500);
     const { error } = await db.from("notifications").insert({
       user_id: u.userId,
       type: "info",
       title: code ? `Bestätigungscode: ${code}` : `Bestätigungsmail: ${subject.slice(0, 80)}`,
-      body: readable,
+      body: readableText,
     });
     if (error) return json({ error: error.message }, 500);
     diag("verification_mail", { has_code: !!code, from_domain: domainOf(from) });
