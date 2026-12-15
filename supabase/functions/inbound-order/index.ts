@@ -1,4 +1,9 @@
-// Returix — Inbound-Order v18 (Strato-Variante)
+// Returix — Inbound-Order v19 (Strato-Variante)
+// Neu in v19: Sale-/Rabatt-Bestellungen bekommen die kürzere Sale-Frist des Shops (H&M: 14 statt 30 Tage).
+//   Erkannt an Wörtern wie „Sale“, „reduziert“, „Letzte Chance“, „Rabatt“, „-30 %“, „statt“ oder an
+//   durchgestrichenen Preisen im HTML. Im Zweifel lieber zu kurz als zu lang.
+//   Außerdem: Betrag/Bestellnummer werden auch aus reinen HTML-Mails gelesen; Betreffs wie
+//   „Bestellstatus: Bestellung bestätigt“ ergeben „Bestellung bei <Shop>“ statt eines leeren Produktnamens.
 // Neu in v18: Freischalt-/Bestätigungsmails anderer Anbieter (z. B. freenet „PIN Code zur Freischaltung“)
 //   werden nicht mehr als Bestellung angelegt, sondern als Hinweis mit Code (oder Text) gespeichert.
 // Neu in v17: Ohne bekannte Returix-Adresse wird nur noch über einen per DKIM bestätigten Absender
@@ -42,13 +47,16 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 const ALIAS_DOMAIN = "in.returix.de";
 
 // Rückgabefristen in Tagen (Annahmen, bitte regelmäßig gegen die Shop-AGB prüfen)
-const SHOP_MAP: Record<string, { name: string; returnDays: number }> = {
+// saleDays: kürzere Frist für reduzierte Artikel (Sale), falls der Shop eine hat
+type Shop = { name: string; returnDays: number; saleDays?: number };
+const SHOP_MAP: Record<string, Shop> = {
   "zalando": { name: "Zalando", returnDays: 30 }, // seit 07.01.2025 in DE 30 statt 100 Tage
   "amazon": { name: "Amazon", returnDays: 30 },
   "otto": { name: "Otto", returnDays: 30 },
-  "aboutyou": { name: "About You", returnDays: 100 },
-  "about-you": { name: "About You", returnDays: 100 },
-  "hm.com": { name: "H&M", returnDays: 28 },
+  "aboutyou": { name: "About You", returnDays: 30 }, // AGB Stand 07/2026: 30 Tage ab Warenerhalt
+  "about-you": { name: "About You", returnDays: 30 },
+  // hm.com/de_de Kundenservice (geprüft 12/2026): Vollpreis 30 Tage, Sale & „Letzte Chance“ nur 14 Tage ab Erhalt
+  "hm.com": { name: "H&M", returnDays: 30, saleDays: 14 },
   "asos": { name: "Asos", returnDays: 28 },
   "bonprix": { name: "Bonprix", returnDays: 15 },
   "mediamarkt": { name: "MediaMarkt", returnDays: 14 },
@@ -95,7 +103,7 @@ function findVerifyCode(text: string): string | null {
   return m ? m[1] : null;
 }
 
-function detectShop(hint: string): { name: string; returnDays: number } {
+function detectShop(hint: string): Shop {
   const hay = hint.toLowerCase();
   for (const key of Object.keys(SHOP_MAP)) if (hay.includes(key)) return SHOP_MAP[key];
   return { name: "Unbekannter Shop", returnDays: 14 };
@@ -187,6 +195,17 @@ function isGmailForwardingMail(from: string, subject: string): boolean {
 }
 
 // Text vereinfachen: HTML-Tags und Entities raus, unsichtbare Zeichen raus, Links ausblenden
+// v19: Hinweise auf reduzierte Ware (Sale/Rabatt). Rohtext, damit auch <s>/<del>/line-through zählen.
+const SALE_RE = /\bsale\b|reduziert|letzte chance|rabatt|preisnachlass|ersparnis|\b(du sparst|sie sparen)\b|\bstatt\s*\d|\buvp\b|ursprünglich(er)? preis|-\s?\d{1,2}\s?%|<(s|del|strike)\b|line-through/i;
+const isSaleOrder = (subject: string, text: string) => SALE_RE.test(subject + " " + text);
+
+// v19: HTML-Mail in lesbaren Text umwandeln (Zeilenumbrüche bleiben), damit Betrag/Nummer gefunden werden
+function readable(s: string): string {
+  return s.replace(/<(style|script)[\s\S]*?<\/\1>/gi, " ").replace(/<br\s*\/?>|<\/(p|div|tr|td|th|li|h\d)>/gi, "\n")
+    .replace(/<[^>]+>/g, " ").replace(/&nbsp;|&#160;/gi, " ").replace(/&euro;/gi, "€").replace(/&amp;/gi, "&")
+    .replace(/&[a-z#0-9]+;/gi, " ").replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n");
+}
+
 function plain(s: string): string {
   return s.replace(/<[^>]+>/g, " ").replace(/&nbsp;|&#160;/gi, " ").replace(/&[a-z#0-9]+;/gi, " ")
     .replace(/[\u00ad\u200b-\u200d\u2060\ufeff]/g, "").replace(/https?:\/\/\S+/gi, " ")
@@ -263,7 +282,7 @@ async function findUser(db: any, emails: string[]): Promise<Match | null> {
 // Diagnose ohne personenbezogene Daten: nur Ereignis, Gründe, Zähler, Domains
 const domainOf = (addr: string) => (addr.split("@")[1] ?? "").toLowerCase();
 const diag = (event: string, data: Record<string, unknown> = {}) =>
-  console.log(JSON.stringify({ fn: "inbound-order", v: 18, event, ...data }));
+  console.log(JSON.stringify({ fn: "inbound-order", v: 19, event, ...data }));
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -367,13 +386,19 @@ Deno.serve(async (req: Request) => {
 
   const known = detectShop(origFrom + " " + subject + " " + text.slice(0, 1500));
   const guessed = known.name === "Unbekannter Shop" ? shopFromSender(origFrom, text) : null;
-  const shop = guessed ? { name: guessed, returnDays: 14 } : known;
+  const shop: Shop = guessed ? { name: guessed, returnDays: 14 } : known;
   if (guessed) diag("shop_guessed");
+  // v19: Sale-Bestellung → kürzere Sale-Frist des Shops
+  const sale = !!shop.saleDays && isSaleOrder(subject, text);
+  let days = sale ? shop.saleDays! : shop.returnDays;
+  let daysNote = sale ? `${days} Tage für Sale-Artikel` : `${days} Tage`;
+  let saleHint = !sale && shop.saleDays ? ` Achtung: Für Sale-Artikel gelten bei ${shop.name} nur ${shop.saleDays} Tage.` : "";
   const { date, source: dateSource } = findOrderDate(text, rawDate);
-  const deadline = isoDay(new Date(date.getTime() + shop.returnDays * DAY_MS));
+  let deadline = isoDay(new Date(date.getTime() + days * DAY_MS));
   const expired = deadline < isoDay(new Date());
-  diag("date", { source: dateSource, expired });
-  const orderNumber = parseOrderNumber(subject + " " + text);
+  diag("date", { source: dateSource, expired, sale });
+  const clean = readable(text);
+  const orderNumber = parseOrderNumber(subject + " " + text) ?? parseOrderNumber(subject + "\n" + clean);
 
   // 4) Schon bekannt? Dann nicht doppelt anlegen; Versandmail verlängert nur die Frist.
   if (orderNumber) {
@@ -391,6 +416,15 @@ Deno.serve(async (req: Request) => {
         diag("date_corrected");
         return json({ ok: true, kind: "date_corrected", order_id: existing.id });
       }
+      // v19: War die Bestellung als Sale erfasst (Frist ≤ Sale-Frist), bleibt es beim Versand bei der Sale-Frist
+      const wasSale = !!shop.saleDays &&
+        (Date.parse(String(existing.return_deadline)) - Date.parse(String(existing.order_date))) / DAY_MS <= shop.saleDays;
+      if (isShipping && wasSale && !sale) {
+        days = shop.saleDays!;
+        daysNote = `${days} Tage für Sale-Artikel`;
+        saleHint = "";
+        deadline = isoDay(new Date(date.getTime() + days * DAY_MS));
+      }
       if (isShipping && deadline > String(existing.return_deadline)) {
         const { error } = await db.from("orders")
           .update({ return_deadline: deadline, updated_at: new Date().toISOString() }).eq("id", existing.id);
@@ -400,7 +434,7 @@ Deno.serve(async (req: Request) => {
           order_id: existing.id,
           type: "info",
           title: `Versand bei ${shop.name} erkannt`,
-          body: `Rückgabefrist angepasst auf ${new Date(deadline).toLocaleDateString("de-DE")} (${shop.returnDays} Tage ab Versand angenommen).`,
+          body: `Rückgabefrist angepasst auf ${new Date(deadline).toLocaleDateString("de-DE")} (${daysNote} ab Versand angenommen).${saleHint}`,
         });
         return json({ ok: true, kind: "deadline_updated", order_id: existing.id });
       }
@@ -414,16 +448,17 @@ Deno.serve(async (req: Request) => {
     return json({ ok: true, kind: "skipped_expired" }); // 200 → Abhol-Skript löscht die Mail
   }
   const product = subject.replace(/^((re|aw|fwd?|wg|wtr):\s*)+/i, "")
-    .replace(/bestellbestätigung|versandbestätigung|ihre bestellung|deine bestellung|order confirmation/gi, "")
-    .replace(/[-–—:|]+/g, " ").trim().slice(0, 120) || `Bestellung bei ${shop.name}`;
+    .replace(/bestellbestätigung|versandbestätigung|bestellstatus|bestellung (ist )?(bestätigt|eingegangen)|ihre bestellung|deine bestellung|order confirmation|vielen dank|danke/gi, "")
+    .replace(/[-–—:|!,.]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120);
+  const productName = product.length >= 3 ? product : `Bestellung bei ${shop.name}`;
 
   const { data: order, error } = await db.from("orders").insert({
     user_id: u.userId,
     shop: shop.name,
-    product_name: product,
+    product_name: productName,
     order_date: isoDay(date),
     return_deadline: deadline,
-    amount_eur: parseAmount(text),
+    amount_eur: parseAmount(text) ?? parseAmount(clean),
     order_number: orderNumber,
     source_email: u.matched,
     status: expired ? "expired" : "active",
@@ -437,7 +472,7 @@ Deno.serve(async (req: Request) => {
     title: `Bestellung bei ${shop.name} automatisch erfasst`,
     body: expired
       ? `Bestellung vom ${date.toLocaleDateString("de-DE")} – Rückgabefrist bereits abgelaufen (${new Date(deadline).toLocaleDateString("de-DE")}). Als „abgelaufen“ gespeichert.`
-      : `Rückgabefrist bis ${new Date(deadline).toLocaleDateString("de-DE")} (${shop.returnDays} Tage ab ${isShipping ? "Versand" : "Bestellung"} angenommen). Bitte prüfen.`,
+      : `Rückgabefrist bis ${new Date(deadline).toLocaleDateString("de-DE")} (${daysNote} ab ${isShipping ? "Versand" : "Bestellung"} angenommen). Bitte prüfen.${saleHint}`,
   });
   await db.from("linked_accounts").update({ last_scan: new Date().toISOString() })
     .eq("user_id", u.userId).eq("provider", "forwarding");
