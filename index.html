@@ -442,6 +442,14 @@
       padding: 10px 13px; font-family: var(--font-sans); font-size: 13.5px; outline: none; color: var(--ink);
     }
     .modal input:focus, .modal select:focus, .modal textarea:focus { border-color: var(--ink); background: var(--white); }
+    /* iOS-Safari: Datumsfelder sonst breiter als die Spalte, höher und zentriert */
+    .form-grid-2 > * { min-width: 0; }
+    .modal input[type="date"] {
+      -webkit-appearance: none; appearance: none;
+      display: block; min-width: 0; max-width: 100%;
+      height: 38px; line-height: 18px; text-align: left;
+    }
+    .modal input[type="date"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
     .modal-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 22px; }
 
     /* Premium-Modal */
