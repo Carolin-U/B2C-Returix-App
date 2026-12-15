@@ -135,7 +135,12 @@ export function extractItems(html: string, shopName = ""): Item[] {
     const qtyLine = lines.find((l) => QTY_RE.test(l));
     const qm = qtyLine?.match(QTY_RE);
     const qty = qm ? parseInt(qm[1] ?? qm[2], 10) : undefined;
-    const variant = lines.filter((l) => VARIANT_RE.test(l)).map((l) => l.replace(/\s*:\s*/, " ").slice(0, 40)).slice(0, 3).join(" · ");
+    let variant = lines.filter((l) => VARIANT_RE.test(l)).map((l) => l.replace(/\s*:\s*/, " ").slice(0, 40)).slice(0, 3).join(" · ");
+    // Asos & Co.: „Schwarz / EU 36 / Anzahl 1“ in einer Zeile
+    if (!variant) {
+      const sl = lines.find((l) => /^[^/]{1,30}(\s\/\s[^/]{1,30}){1,3}$/.test(l) && !PRICE_RE.test(l));
+      if (sl) variant = sl.split(/\s\/\s/).filter((p) => !QTY_RE.test(p + " ")).map((p) => p.trim()).join(" · ").slice(0, 60);
+    }
     const key = name.toLowerCase() + "|" + (variant || "");
     if (seen.has(key)) continue;
     seen.add(key);
