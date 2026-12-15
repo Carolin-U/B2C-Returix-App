@@ -140,7 +140,7 @@ const run = async () => {
       const raw = [];
       for await (const chunk of content) raw.push(chunk);
       const rawBuf = Buffer.concat(raw);
-      const parsed = await simpleParser(rawBuf);
+      const parsed = await simpleParser(rawBuf, { keepCidLinks: true }); // V7: eingebettete Bilder nicht als riesige data:-URLs ins HTML
 
       if (!isForImport(parsed)) { skipped++; continue; } // private Mail → nicht anfassen
 
@@ -160,6 +160,7 @@ const run = async () => {
         orig_from: (parsed.from?.value?.[0]?.address ?? '') + ' ' + findOriginalFrom(parsed.text || ''),
         subject: parsed.subject ?? '',
         text,
+        html: typeof parsed.html === 'string' ? parsed.html.slice(0, 400000) : '', // V7: für Artikel, Preise und Produktfotos
         date: parsed.date instanceof Date ? parsed.date.toISOString() : null,
         dkim_domains: dkimDomains,                        // V6: per DKIM bestätigte Absender-Domains
       };
