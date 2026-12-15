@@ -1,4 +1,4 @@
--- Returix: bestellte Artikel je Bestellung (inbound-order v21)
+-- Returix: bestellte Artikel je Bestellung (inbound-order v22)
 -- items = [{ name, variant?, qty?, price?, image_path? }], image_path liegt im privaten Bucket order-images.
 
 alter table public.orders add column if not exists items jsonb;

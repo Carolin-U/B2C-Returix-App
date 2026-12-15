@@ -1,4 +1,4 @@
-// Returix — Artikel aus Bestellmails lesen (v21)
+// Returix — Artikel aus Bestellmails lesen (v22)
 // Liest aus dem HTML einer Bestellbestätigung die einzelnen Artikel: Name, Variante (Größe/Farbe),
 // Menge, Preis und das Produktfoto. Reine Funktionen ohne Netzwerkzugriff, damit sie sich testen lassen.
 // Ohne HTML gibt es einen einfachen Rückfall für Textzeilen wie „1 x Pullover 29,99 €“.
