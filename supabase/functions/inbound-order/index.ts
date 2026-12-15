@@ -1,5 +1,5 @@
-// Returix — Inbound-Order v23 (Strato-Variante)
-// Neu in v23: Retouren- und Erstattungsmails werden erkannt und NIE als neue Bestellung angelegt.
+// Returix — Inbound-Order v24 (Strato-Variante)
+// Neu in v24: Retouren- und Erstattungsmails werden erkannt und NIE als neue Bestellung angelegt.
 //   Zuordnung zur Bestellung: 1) Bestellnummer, 2) gleicher Shop + gleicher Betrag, 3) einzige offene
 //   Bestellung dieses Shops (letzte 120 Tage). Retourenmail → Retoure anlegen, Bestellung „retourniert“;
 //   Rücksende-Sendungsnummer → ausgehende Sendung mit Bestellung verknüpft. Erstattungsmail → Retoure
@@ -454,7 +454,8 @@ async function findUser(db: any, emails: string[]): Promise<Match | null> {
 
 // v22: Produktfotos einmal vom Shop laden und privat speichern (Bucket order-images, Ordner = Nutzer-ID).
 // Nur https, keine IP-Adressen/lokalen Hosts, nur Bilder bis 2 MB, höchstens 8 Fotos je Bestellung.
-// Die Original-URL wird danach verworfen; ohne Kopie bleibt der Artikel ohne Foto.
+// Mit Kopie wird die Original-URL verworfen. Klappt die Kopie nicht (z. B. Asos blockiert Server-Abrufe),
+// bleibt die https-URL stehen und die App lädt das Foto direkt vom Shop (v23).
 const IMG_TYPES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/avif": "avif" };
 // deno-lint-ignore no-explicit-any
 async function storeImages(db: any, userId: string, orderId: string, items: Item[]): Promise<Item[]> {
@@ -484,6 +485,7 @@ async function storeImages(db: any, userId: string, orderId: string, items: Item
         }
       } catch { /* Foto nicht ladbar → Artikel ohne Foto */ }
     }
+    if (!item.image_path && image_url && /^https:\/\//i.test(image_url)) item.image_url = image_url;
     out.push(item);
   }
   diag("images", { tried: items.filter((x) => x.image_url).length, stored: n });
@@ -493,7 +495,7 @@ async function storeImages(db: any, userId: string, orderId: string, items: Item
 // Diagnose ohne personenbezogene Daten: nur Ereignis, Gründe, Zähler, Domains
 const domainOf = (addr: string) => (addr.split("@")[1] ?? "").toLowerCase();
 const diag = (event: string, data: Record<string, unknown> = {}) =>
-  console.log(JSON.stringify({ fn: "inbound-order", v: 23, event, ...data }));
+  console.log(JSON.stringify({ fn: "inbound-order", v: 24, event, ...data }));
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
