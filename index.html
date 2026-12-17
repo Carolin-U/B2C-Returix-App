@@ -318,6 +318,11 @@
     .r-item span:first-of-type { flex: 1; }
     .r-hint { font-size: 12px; color: var(--muted-grey); margin: -4px 0 10px; }
     .od-total { display: flex; justify-content: space-between; padding-top: 12px; font-size: 13.5px; font-weight: 500; }
+    .oi-row { display: flex; gap: 8px; align-items: center; margin-bottom: 6px; }
+    .oi-row input.oi-name { flex: 1; min-width: 0; }
+    .oi-row input.oi-price { width: 92px; flex-shrink: 0; }
+    .oi-del { background: none; border: none; font-size: 18px; line-height: 1; color: var(--muted-grey); cursor: pointer; padding: 4px 6px; }
+    .oi-del:hover { color: var(--red); }
     .od-empty { font-size: 13px; color: var(--warm-grey); background: var(--cream); border-radius: var(--r-sm); padding: 12px 14px; }
 
     .btn-mini {
@@ -1001,6 +1006,9 @@
           <input type="text" id="o-number" placeholder="10023-...">
         </div>
       </div>
+      <label>Artikel (optional)</label>
+      <div id="o-items"></div>
+      <button type="button" class="link-btn" style="font-size:12.5px" onclick="addOrderItemRow()">+ Artikel hinzufügen</button>
       <div class="modal-actions">
         <button type="button" class="btn-secondary" onclick="closeModal()">Abbrechen</button>
         <button type="submit" class="btn-inline">Speichern</button>
@@ -1774,7 +1782,7 @@ function openOrderDetail(id) {
         <div class="od-item-price">${i.price != null ? fmtEur(i.price) : ''}</div>
       </div>`).join('')}</div>
       ${o.amount_eur != null ? `<div class="od-total"><span>Gesamt</span><span>${fmtEur(o.amount_eur)}</span></div>` : ''}`
-    : `<div class="od-empty"><strong style="font-weight:500">${esc(o.product_name)}</strong>${o.amount_eur != null ? ' · ' + fmtEur(o.amount_eur) : ''}<br>Einzelne Artikel mit Foto erscheinen hier, sobald Returix sie in der Bestellmail erkennt. Leite die Bestellbestätigung dafür einfach noch einmal weiter.</div>`;
+    : `<div class="od-empty"><strong style="font-weight:500">${esc(o.product_name)}</strong>${o.amount_eur != null ? ' · ' + fmtEur(o.amount_eur) : ''}<br>Returix hat in der Bestellmail keine einzelnen Artikel gefunden. Du kannst sie von Hand eintragen.<br><button type="button" class="link-btn" style="margin-top:6px" onclick="editOrder('${o.id}');addOrderItemRow()">+ Artikel eintragen</button></div>`;
   $('od-actions').innerHTML = `
     <button type="button" class="btn-secondary" onclick="editOrder('${o.id}')">Bearbeiten</button>
     ${o.status === 'active' ? `<button type="button" class="btn-secondary" onclick="setOrderStatus('${o.id}','kept')">${items.length > 1 ? 'Alles behalten' : 'Behalten'}</button><button type="button" class="btn-inline" onclick="openReturnModal('${o.id}')">Retoure</button>`
@@ -2001,7 +2009,31 @@ function openOrderModal(order = null) {
   if (!order) { const d = new Date(); d.setDate(d.getDate() + 14); $('o-deadline').value = d.toISOString().slice(0, 10); }
   $('o-amount').value = order?.amount_eur ?? '';
   $('o-number').value = order?.order_number || '';
+  $('o-items').innerHTML = '';
+  state.editItems = orderItems(order).map(i => ({ ...i }));
+  state.editItems.forEach((i, n) => addOrderItemRow(i, n));
   openModal('modal-order');
+}
+// Artikel von Hand eintragen/ändern (z. B. wenn die Bestellmail keine Artikel hergab).
+// data-n verweist auf den bestehenden Artikel, damit Foto und Behalten/Zurück erhalten bleiben.
+function addOrderItemRow(i = null, n = '') {
+  const row = document.createElement('div');
+  row.className = 'oi-row';
+  row.dataset.n = n;
+  row.innerHTML = `<input type="text" class="oi-name" placeholder="z. B. Sneaker, weiß, Gr. 39" value="${esc(i?.name || '')}">
+    <input type="number" class="oi-price" step="0.01" min="0" placeholder="Preis €" value="${i?.price ?? ''}">
+    <button type="button" class="oi-del" title="Artikel entfernen" onclick="this.parentElement.remove()">×</button>`;
+  $('o-items').appendChild(row);
+  if (!i) row.querySelector('.oi-name').focus();
+}
+function readOrderItems() {
+  return [...document.querySelectorAll('#o-items .oi-row')].map(r => {
+    const name = r.querySelector('.oi-name').value.trim();
+    if (!name) return null;
+    const old = r.dataset.n !== '' ? state.editItems?.[Number(r.dataset.n)] : null;
+    const price = r.querySelector('.oi-price').value;
+    return { ...(old || {}), name, price: price === '' ? null : Number(price) };
+  }).filter(Boolean);
 }
 async function saveOrder(e) {
   e.preventDefault();
@@ -2014,8 +2046,15 @@ async function saveOrder(e) {
     return_deadline: $('o-deadline').value,
     amount_eur: $('o-amount').value ? Number($('o-amount').value) : null,
     order_number: $('o-number').value.trim() || null,
+    items: readOrderItems(),
     updated_at: new Date().toISOString(),
   };
+  if (!row.items.length) row.items = null;
+  // Retoure mit Artikelauswahl verweist auf Positionen – Liste dann nicht mehr umbauen
+  const orig = id ? state.orders.find(x => x.id === id) : null;
+  if (orig?.status === 'returned' && orderItems(orig).length && (row.items?.length || 0) !== orderItems(orig).length) {
+    toast('Bei einer erfassten Retoure kann die Zahl der Artikel nicht mehr geändert werden.'); return false;
+  }
   const q = id ? db.from('orders').update(row).eq('id', id) : db.from('orders').insert(row);
   const { error } = await q;
   if (error) { toast('Fehler: ' + error.message); return false; }
