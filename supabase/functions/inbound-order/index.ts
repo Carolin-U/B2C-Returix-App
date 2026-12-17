@@ -1,6 +1,7 @@
 // Returix — Inbound-Order v27 (Strato-Variante)
 // Neu in v27: Verkaufsmails (z. B. Vinted, eBay, Kleinanzeigen: „Du hast … verkauft“, „Bitte versende den Artikel“)
 //   und Nachrichten von Käufern legen keine Bestellung an – die Nutzerin hat dort verkauft, nicht gekauft.
+//   Deichmann in der Shop-Tabelle (30 Tage statt Standard 14).
 // Neu in v26: Neue Bestellungen entstehen NUR noch aus Bestellbestätigungen. Werbung/Newsletter
 //   („12 % auf Alles“, „Letzter Bestelltag“, „Pre Access“), Rechnungen, Lieferpapiere und Versandmails
 //   legen keine Bestellung mehr an. Versandmails aktualisieren nur noch eine schon bekannte Bestellung.
@@ -106,6 +107,7 @@ const SHOP_MAP: Record<string, Shop> = {
   "bonprix": { name: "Bonprix", returnDays: 30 },
   "ernstings-family": { name: "Ernsting's family", returnDays: 28 }, // mit Family Card 100
   "peek-cloppenburg": { name: "Peek & Cloppenburg", returnDays: 62 },
+  "deichmann": { name: "Deichmann", returnDays: 30 }, // deichmann.com/de-de/faq-returns (12/2026): 30 Tage ab Erhalt
   "shein": { name: "SHEIN", returnDays: 30, rules: [{ re: /\b(bademode|bikini|badeanzug|unterwäsche|dessous|schmuck|kosmetik|beauty)\b/i, days: 14, label: "diese Produktart" }] }, // einige Kategorien 14
   "temu": { name: "Temu", returnDays: 90, rules: [{ re: ELECTRONICS_RE, days: 45, label: "Elektronik" }] }, // 90 ab Kauf, Elektronik teils 45/60
   // Kaufhäuser / Marktplätze
