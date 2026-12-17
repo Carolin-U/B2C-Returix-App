@@ -1,6 +1,7 @@
 // Returix — Inbound-Order v27 (Strato-Variante)
 // Neu in v27: Verkaufsmails (z. B. Vinted, eBay, Kleinanzeigen: „Du hast … verkauft“, „Bitte versende den Artikel“)
 //   und Nachrichten von Käufern legen keine Bestellung an – die Nutzerin hat dort verkauft, nicht gekauft.
+//   Deichmann in der Shop-Tabelle (30 Tage statt Standard 14).
 // Neu in v26: Neue Bestellungen entstehen NUR noch aus Bestellbestätigungen. Werbung/Newsletter
 //   („12 % auf Alles“, „Letzter Bestelltag“, „Pre Access“), Rechnungen, Lieferpapiere und Versandmails
 //   legen keine Bestellung mehr an. Versandmails aktualisieren nur noch eine schon bekannte Bestellung.
@@ -106,6 +107,7 @@ const SHOP_MAP: Record<string, Shop> = {
   "bonprix": { name: "Bonprix", returnDays: 30 },
   "ernstings-family": { name: "Ernsting's family", returnDays: 28 }, // mit Family Card 100
   "peek-cloppenburg": { name: "Peek & Cloppenburg", returnDays: 62 },
+  "deichmann": { name: "Deichmann", returnDays: 30 }, // deichmann.com/de-de/faq-returns (12/2026): 30 Tage ab Erhalt
   "shein": { name: "SHEIN", returnDays: 30, rules: [{ re: /\b(bademode|bikini|badeanzug|unterwäsche|dessous|schmuck|kosmetik|beauty)\b/i, days: 14, label: "diese Produktart" }] }, // einige Kategorien 14
   "temu": { name: "Temu", returnDays: 90, rules: [{ re: ELECTRONICS_RE, days: 45, label: "Elektronik" }] }, // 90 ab Kauf, Elektronik teils 45/60
   // Kaufhäuser / Marktplätze
@@ -389,7 +391,7 @@ const EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
 
 // v27: Mails an Verkäufer auf Marktplätzen (Vinted, eBay, Kleinanzeigen, Etsy …). Nicht „Verkauft von …“ –
 // das steht auch in normalen Bestellbestätigungen (Amazon).
-const SELLER_RE = /\bdu hast [^\n]{0,60}verkauft|\bsie haben [^\n]{0,60}verkauft|(dein|ihr) artikel [^\n]{0,40}(wurde |ist )?verkauft|\bwurde verkauft\b|\bist verkauft\b|neuer verkauf|glückwunsch[^\n]{0,40}verkauf|(bitte )?versende (den|deinen|ihren) artikel|(bitte )?(verschicke|sende) (den|deinen) artikel|versandetikett für deinen verkauf|der käufer hat|die käuferin hat|(dein|ihr) käufer|nachricht von (deinem|ihrem) käufer|\byou sold\b|your item (has )?sold|ship (your|the) item|verkaufserlös|auszahlung (deines|ihres) (verkaufs|guthabens)/i;
+const SELLER_RE = /\bdu hast [^\n]{0,60}verkauft|\bsie haben [^\n]{0,60}verkauft|(dein|ihr) artikel [^\n]{0,40}(wurde |ist )?verkauft|\bwurde verkauft\b|\bist verkauft\b|neuer verkauf|glückwunsch[^\n]{0,40}verkauf|(bitte )?versende (den|deinen|ihren) artikel|(bitte )?(verschicke|sende) (den|deinen) artikel|versandetikett für deinen verkauf|der käufer hat|die käuferin hat|(dein|ihr) käufer\b(?!schutz)|nachricht von (deinem|ihrem) käufer|\byou sold\b|your item (has )?sold|ship (your|the) item|verkaufserlös|auszahlung (deines|ihres) (verkaufs|guthabens)/i;
 const isSellerMail = (subject: string, text: string) => SELLER_RE.test(subject + "\n" + readable(text).slice(0, 1500));
 
 // Ergebnis: "confirm" = neue Bestellung erlaubt, sonst Grund für das Überspringen
