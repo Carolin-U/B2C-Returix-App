@@ -93,6 +93,13 @@ function isForImport(parsed) {
   return fields.some(f => String(f).toLowerCase().includes(IMPORT_ADDRESS)) || !!findAlias(parsed);
 }
 
+// V8: Newsletter und Werbung tragen Abmelde-/Listen-Header (List-Unsubscribe, List-Id, Precedence: bulk).
+// Nur ein Hinweis für inbound-order: manche Bestellbestätigungen haben sie auch.
+function isBulk(parsed) {
+  if (parsed.headers.has('list-unsubscribe') || parsed.headers.has('list-id')) return true;
+  return headerTexts(parsed, 'precedence').some(t => /bulk|list|junk/i.test(String(t)));
+}
+
 // Bei manuellen Weiterleitungen steht der Shop-Absender oft im Text ("Von: Zalando <...>")
 function findOriginalFrom(text) {
   const m = text.match(/(?:^|\n)\s*(?:Von|From):\s*([^\n]{0,120})/i);
@@ -175,6 +182,7 @@ const run = async () => {
         html: typeof parsed.html === 'string' ? parsed.html.slice(0, 400000) : '', // V7: für Artikel, Preise und Produktfotos
         date: parsed.date instanceof Date ? parsed.date.toISOString() : null,
         dkim_domains: dkimDomains,                        // V6: per DKIM bestätigte Absender-Domains
+        bulk: isBulk(parsed),                             // V8: Newsletter-/Massenmail-Merkmale im Kopf
       };
 
       const res = await fetch(INBOUND_URL, {
