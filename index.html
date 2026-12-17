@@ -374,16 +374,17 @@
       color: var(--warm-grey); cursor: pointer; transition: all 0.12s;
     }
     .filter-chip.active { background: var(--ink); color: var(--cream); border-color: var(--ink); }
+    .shop-filter-bar { display: flex; align-items: center; gap: 10px; margin: -6px 0 18px; }
+    .shop-filter-bar label { font-size: 11px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted-grey); }
     .filter-select {
-      margin-left: auto; border: 1px solid var(--stone-dark); background: var(--white); border-radius: 99px;
-      padding: 5px 30px 5px 14px; font-family: var(--font-sans); font-size: 12px; font-weight: 500; color: var(--warm-grey);
-      cursor: pointer; max-width: 220px; appearance: none; -webkit-appearance: none;
+      border: 1px solid var(--stone-dark); background-color: var(--white); border-radius: 99px;
+      padding: 7px 34px 7px 16px; font-family: var(--font-sans); font-size: 13px; font-weight: 500; color: var(--ink);
+      cursor: pointer; min-width: 180px; max-width: 100%; appearance: none; -webkit-appearance: none;
       background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E");
-      background-repeat: no-repeat; background-position: right 12px center;
+      background-repeat: no-repeat; background-position: right 14px center;
     }
     .filter-select.active { background-color: var(--ink); color: var(--cream); border-color: var(--ink); }
-    .filter-select[hidden] { display: none; }
-    @media (max-width: 600px) { .filter-select { margin-left: 0; max-width: 100%; } }
+    @media (max-width: 600px) { .shop-filter-bar .filter-select { flex: 1; } }
 
     /* ── Premium Lock ── */
     .premium-lock { text-align: center; padding: 56px 24px; background: linear-gradient(135deg, var(--amber-l), var(--white)); border: 1px solid var(--amber-b); border-radius: var(--r-lg); }
@@ -764,6 +765,10 @@
         </div>
         <button class="btn-inline" onclick="openOrderModal()">+ Bestellung erfassen</button>
       </div>
+      <div class="shop-filter-bar">
+        <label for="dash-shop-filter">Shop</label>
+        <select class="filter-select shop-filter-select" id="dash-shop-filter" onchange="setShopFilter(this.value)"></select>
+      </div>
       <div id="dash-checklist"></div>
       <div id="dash-free-note"></div>
       <div class="kpi-grid" id="dash-kpis"></div>
@@ -788,12 +793,15 @@
         </div>
         <button class="btn-inline" onclick="openOrderModal()">+ Bestellung erfassen</button>
       </div>
+      <div class="shop-filter-bar">
+        <label for="order-shop-filter">Shop</label>
+        <select class="filter-select shop-filter-select" id="order-shop-filter" onchange="setShopFilter(this.value)"></select>
+      </div>
       <div class="filter-row" id="order-filters">
         <button class="filter-chip active" data-f="alle" onclick="setOrderFilter('alle')">Alle</button>
         <button class="filter-chip" data-f="active" onclick="setOrderFilter('active')">Frist läuft</button>
         <button class="filter-chip" data-f="returned" onclick="setOrderFilter('returned')">Retourniert</button>
         <button class="filter-chip" data-f="kept" onclick="setOrderFilter('kept')">Behalten</button>
-        <select class="filter-select" id="order-shop-filter" aria-label="Nach Shop filtern" onchange="setShopFilter(this.value)" hidden></select>
       </div>
       <div class="card">
         <div class="table-scroll">
@@ -2068,8 +2076,9 @@ function renderDashboard() {
   } else freeNote.innerHTML = '';
 
   // Fristen-Liste
+  renderShopFilter();
   const list = state.orders
-    .filter(o => o.status === 'active')
+    .filter(o => o.status === 'active' && (!state.shopFilter || shopKey(o.shop) === state.shopFilter))
     .sort(compareOrders);
   $('dash-deadlines').innerHTML = list.length ? list.map(o => {
     const d = daysUntil(o.return_deadline);
@@ -2090,9 +2099,10 @@ function renderDashboard() {
     </div>`;
   }).join('') : `<div class="empty-state">
       <div class="empty-state-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg></div>
-      <h3>Keine laufenden Fristen</h3>
-      <p>Erfasse deine erste Bestellung — Returix zählt die Rückgabefrist ab sofort mit.</p>
-      <button class="btn-inline" onclick="openOrderModal()">+ Bestellung erfassen</button>
+      <h3>Keine laufenden Fristen${state.shopFilter ? ' bei diesem Shop' : ''}</h3>
+      ${state.shopFilter ? `<p>Für den gewählten Shop läuft gerade keine Rückgabefrist.</p>
+      <button class="btn-inline" onclick="setShopFilter('')">Alle Shops anzeigen</button>` : `<p>Erfasse deine erste Bestellung — Returix zählt die Rückgabefrist ab sofort mit.</p>
+      <button class="btn-inline" onclick="openOrderModal()">+ Bestellung erfassen</button>`}
     </div>`;
 
   // Offene Erstattungen
@@ -2123,13 +2133,14 @@ function setOrderFilter(f) {
   renderOrders();
 }
 // Shop-Filter: Schreibweisen wie „Zalando" / „zalando " zählen als derselbe Shop
-const shopKey = (s) => String(s || '').trim().toLowerCase();
+function shopKey(s) { return String(s || '').trim().toLowerCase(); }
 function setShopFilter(key) {
   state.shopFilter = key;
   renderOrders();
+  renderDashboard();
 }
+// Gleiche Shop-Auswahl oben in Übersicht und Bestellungen
 function renderShopFilter() {
-  const sel = $('order-shop-filter');
   const shops = new Map();
   state.orders.forEach(o => {
     const k = shopKey(o.shop);
@@ -2140,11 +2151,13 @@ function renderShopFilter() {
   });
   if (state.shopFilter && !shops.has(state.shopFilter)) state.shopFilter = '';
   const list = [...shops.entries()].sort((a, b) => a[1].name.localeCompare(b[1].name, 'de'));
-  sel.innerHTML = `<option value="">Alle Shops</option>` +
+  const html = `<option value="">Alle Shops (${state.orders.length})</option>` +
     list.map(([k, e]) => `<option value="${esc(k)}">${esc(e.name)} (${e.n})</option>`).join('');
-  sel.value = state.shopFilter;
-  sel.hidden = list.length < 2 && !state.shopFilter;
-  sel.classList.toggle('active', !!state.shopFilter);
+  document.querySelectorAll('.shop-filter-select').forEach(sel => {
+    sel.innerHTML = html;
+    sel.value = state.shopFilter;
+    sel.classList.toggle('active', !!state.shopFilter);
+  });
 }
 function renderOrders() {
   renderShopFilter();
