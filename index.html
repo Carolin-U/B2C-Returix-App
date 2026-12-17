@@ -2087,8 +2087,8 @@ function renderDashboard() {
       ${deadlinePill(d)}
       ${orderThumb(o)}
       <div class="deadline-main">
-        <div class="deadline-title">${esc(o.product_name)}</div>
-        <div class="deadline-meta">${esc(o.shop)}${o.order_number ? ' · Nr. ' + esc(o.order_number) : ''} · bestellt ${fmtDate(o.order_date)} · Frist bis ${fmtDate(o.return_deadline)}</div>
+        <div class="deadline-title">${esc(shopName(o))}</div>
+        <div class="deadline-meta">${[o.product_name, o.order_number ? 'Nr. ' + o.order_number : '', 'bestellt ' + fmtDate(o.order_date), 'Frist bis ' + fmtDate(o.return_deadline)].filter(Boolean).map(esc).join(' · ')}</div>
         ${orderItems(o).length > 1 && line ? `<div class="deadline-items">${esc(line)}</div>` : ''}
       </div>
       <div class="deadline-amount">${fmtEur(o.amount_eur)}</div>
@@ -2116,8 +2116,8 @@ function renderDashboard() {
       return `<div class="deadline-row">
         <div class="deadline-days ${overdue ? 'bad' : 'warn'}">${days} Tg.</div>
         <div class="deadline-main">
-          <div class="deadline-title">${esc(o?.product_name || 'Retoure')}</div>
-          <div class="deadline-meta">${esc(o?.shop || '')} · zurückgeschickt ${fmtDate(r.returned_at)}${overdue ? ' · <strong style="color:var(--red)">über 14 Tage — beim Shop nachhaken!</strong>' : ''}</div>
+          <div class="deadline-title">${esc(o ? shopName(o) : 'Retoure')}</div>
+          <div class="deadline-meta">${o?.product_name ? esc(o.product_name) + ' · ' : ''}zurückgeschickt ${fmtDate(r.returned_at)}${overdue ? ' · <strong style="color:var(--red)">über 14 Tage — beim Shop nachhaken!</strong>' : ''}</div>
         </div>
         <div class="deadline-amount">${fmtEur(r.refund_eur)}</div>
         <div class="deadline-actions"><button class="btn-mini green" onclick="markRefunded('${r.id}')">Geld erhalten ✓</button></div>
@@ -2133,6 +2133,8 @@ function setOrderFilter(f) {
   renderOrders();
 }
 // Shop-Filter: Schreibweisen wie „Zalando" / „zalando " zählen als derselbe Shop
+// Einheitliche Überschrift für Bestellungen: der Shop-Name
+function shopName(o) { return String(o.shop || '').trim() || 'Bestellung'; }
 function shopKey(s) { return String(s || '').trim().toLowerCase(); }
 function setShopFilter(key) {
   state.shopFilter = key;
@@ -2181,10 +2183,9 @@ function renderOrders() {
   };
 
   $('orders-table').innerHTML = rows.length ? `<table class="data-table">
-    <thead><tr><th>Produkt</th><th>Shop</th><th>Bestellt</th><th>Frist bis</th><th class="num">Betrag</th><th>Status</th><th></th></tr></thead>
+    <thead><tr><th>Bestellung</th><th>Bestellt</th><th>Frist bis</th><th class="num">Betrag</th><th>Status</th><th></th></tr></thead>
     <tbody>${rows.map(o => `<tr>
-      <td><button class="link-btn" style="text-align:left" onclick="openOrderDetail('${o.id}')">${esc(o.product_name)}</button>${o.order_number ? `<br><span style="font-size:11.5px;color:var(--muted-grey)">Nr. ${esc(o.order_number)}</span>` : ''}</td>
-      <td>${esc(o.shop)}</td>
+      <td><button class="link-btn" style="text-align:left" onclick="openOrderDetail('${o.id}')">${esc(shopName(o))}</button>${(o.product_name || o.order_number) ? `<br><span style="font-size:11.5px;color:var(--muted-grey)">${[o.product_name, o.order_number ? 'Nr. ' + o.order_number : ''].filter(Boolean).map(esc).join(' · ')}</span>` : ''}</td>
       <td>${fmtDate(o.order_date)}</td>
       <td>${fmtDate(o.return_deadline)}</td>
       <td class="num">${fmtEur(o.amount_eur)}</td>
