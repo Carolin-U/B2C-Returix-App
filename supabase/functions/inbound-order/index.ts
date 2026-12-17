@@ -1,4 +1,9 @@
-// Returix — Inbound-Order v25 (Strato-Variante)
+// Returix — Inbound-Order v26 (Strato-Variante)
+// Neu in v26: Neue Bestellungen entstehen NUR noch aus Bestellbestätigungen. Werbung/Newsletter
+//   („12 % auf Alles“, „Letzter Bestelltag“, „Pre Access“), Rechnungen, Lieferpapiere und Versandmails
+//   legen keine Bestellung mehr an. Versandmails aktualisieren nur noch eine schon bekannte Bestellung.
+//   Ohne Bestellnummer: gleiche Bestellung (Shop + Name) innerhalb von 3 Tagen wird nicht doppelt angelegt.
+//   Das Abhol-Skript (V8) schickt dafür "bulk" (List-Unsubscribe/List-Id/Precedence). Alles regelbasiert, keine KI.
 // Neu in v25: Teilerstattung – passt der erstattete Betrag eindeutig zu einer Auswahl der bestellten Artikel,
 //   werden genau diese als „zurück“ gespeichert (returns.items), die übrigen gelten als behalten.
 // Neu in v24: Retouren- und Erstattungsmails werden erkannt und NIE als neue Bestellung angelegt.
@@ -360,6 +365,39 @@ function returnKind(subject: string, text: string): "refund" | "return" | null {
   return RETURN_BODY_RE.test(start) ? "return" : null;
 }
 
+// ── v26: Nur echte Bestellbestätigungen legen Bestellungen an ──
+// Betreff nennt ausdrücklich eine Bestellung/Bestätigung
+const CONFIRM_SUBJECT_RE = new RegExp([
+  "bestellbestätigung", "auftragsbestätigung", "kaufbestätigung", "bestellungsbestätigung",
+  "bestellung\\s+(ist\\s+|wurde\\s+)?(bestätigt|eingegangen|erhalten|aufgegeben|angenommen|erfolgreich|abgeschlossen)",
+  "(deine|ihre|eure)\\s+([\\wäöüß&.-]+\\s+){0,2}(online-?)?bestellung", "bestellung\\s+(bei|von|vom|nr|nummer|#|\\(?\\d)",
+  "(danke|vielen dank|herzlichen dank)\\s+für\\s+(deine[nr]?|ihre[nr]?|den|die)\\s+(bestellung|einkauf|kauf|auftrag)",
+  "^bestellt\\b", "bestellstatus", "informationen zu (deiner|ihrer) bestellung", "wir haben (deine|ihre) bestellung",
+  "order confirm", "confirmation of your order", "your order", "thank(s| you) for your (order|purchase)", "order (received|placed|#|no\\.?\\s*\\d)",
+  "kaufbeleg", "dein kauf bei", "ihr kauf bei",
+].join("|"), "i");
+// Werbung/Newsletter im Betreff: Rabatte, Aktionen, Aufforderungen („letzter Bestelltag“, „jetzt bestellen“)
+const PROMO_SUBJECT_RE = /\d\s?%|%\s?(auf|rabatt|off)|rabatt|gutschein|coupon|\bsale\b|angebot|\bdeals?\b|letzte chance|bestellschluss|bestelltag|jetzt (bestellen|shoppen|sichern|entdecken|zugreifen)|newsletter|pre[- ]?access|early access|exklusiv|black (friday|week)|cyber (monday|week)|geschenk(e|ideen|tipps)|nur (noch )?(heute|bis)|gratis|kostenlos|versandkostenfrei|neuheiten|entdecke|inspiration|\bbis zu\b|\bspar|vorteil|free shipping|limited|countdown|endet (heute|bald)|wunschliste|warenkorb|vergessen\?|zurück auf lager|wieder da|empfehlung/i;
+// Keine Bestellbestätigung, auch wenn „Bestellung“ vorkommt: Rechnung, Lieferpapiere, Storno, Bewertung, Mahnung
+const NOT_CONFIRM_SUBJECT_RE = /rechnung|lieferpapiere|lieferschein|storn|bewert|feedback|umfrage|zufrieden|erinnerung|mahnung|zahlungs(erinnerung|aufforderung)|abholbereit/i;
+// Mailanfang einer Bestellbestätigung (Rückfall, wenn der Betreff nichtssagend ist)
+const CONFIRM_BODY_RE = /(vielen dank|danke)\s+für\s+(deine|ihre)\s+bestellung|bestellbestätigung|auftragsbestätigung|wir haben (deine|ihre) bestellung (erhalten|aufgenommen)|(deine|ihre) bestellung (ist )?(bei uns )?eingegangen|thank you for your order|order confirmation/i;
+// Emojis im Betreff sind fast immer Werbung
+const EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+
+// Ergebnis: "confirm" = neue Bestellung erlaubt, sonst Grund für das Überspringen
+function confirmationVerdict(subject: string, text: string, orderNumber: string | null, bulk: boolean): "confirm" | "promo" | "not_confirmation" | "other_mail" {
+  const s = subject.replace(/^((re|aw|fwd?|wg|wtr|fw):\s*)+/i, "").trim();
+  const strong = CONFIRM_SUBJECT_RE.test(s);
+  if (NOT_CONFIRM_SUBJECT_RE.test(s)) return "other_mail";
+  // Werbung: nur wenn der Betreff nicht zugleich eindeutig eine Bestellung mit Nummer bestätigt
+  if ((PROMO_SUBJECT_RE.test(s) || EMOJI_RE.test(s)) && !(strong && orderNumber)) return "promo";
+  if (strong) return bulk && !orderNumber && !/^bestellt\b/i.test(s) ? "promo" : "confirm";
+  // Nichtssagender Betreff: Mailanfang muss die Bestellung bestätigen UND eine Bestellnummer nennen
+  if (!bulk && orderNumber && CONFIRM_BODY_RE.test(readable(text).slice(0, 2000))) return "confirm";
+  return "not_confirmation";
+}
+
 // Erstattungsbetrag: zuerst bei „Erstattung/Gutschrift/erstattet“, sonst wie bei Bestellungen
 function parseRefundAmount(text: string): number | null {
   const m = text.match(/(?:erstattungsbetrag|erstattung|erstattet|rückerstattung|gutschrift|gutgeschrieben|rückzahlung|refund(?:ed)?(?: amount)?)[^\d\n.!?]{0,40}(\d{1,5}[.,]\d{2})/i) ??
@@ -516,7 +554,7 @@ async function storeImages(db: any, userId: string, orderId: string, items: Item
 // Diagnose ohne personenbezogene Daten: nur Ereignis, Gründe, Zähler, Domains
 const domainOf = (addr: string) => (addr.split("@")[1] ?? "").toLowerCase();
 const diag = (event: string, data: Record<string, unknown> = {}) =>
-  console.log(JSON.stringify({ fn: "inbound-order", v: 25, event, ...data }));
+  console.log(JSON.stringify({ fn: "inbound-order", v: 26, event, ...data }));
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -534,6 +572,7 @@ Deno.serve(async (req: Request) => {
   let alias: string | null = null;
   let dkim: string[] = [];
   let html = "";
+  let bulk = false;
   try {
     const b = await req.json();
     from = String(b.from ?? "");
@@ -547,6 +586,7 @@ Deno.serve(async (req: Request) => {
     text = String(b.text ?? "").slice(0, 20000);
     rawDate = b.date ?? null;
     html = String(b.html ?? "").slice(0, 400000);
+    bulk = b.bulk === true;
     dkim = Array.isArray(b.dkim_domains) ? b.dkim_domains.map((d: unknown) => String(d).toLowerCase()) : [];
   } catch {
     return new Response("Bad request body", { status: 400 });
@@ -703,7 +743,7 @@ Deno.serve(async (req: Request) => {
   const isShipping = SHIP_RE.test(subject);
   const isOrder = ORDER_RE.test(subject + " " + text.slice(0, 500));
   if (!isShipping && !isOrder) {
-    diag("not_an_order");
+    diag("not_an_order", { bulk });
     return json({ skipped: "keine Bestell- oder Versandmail" });
   }
 
@@ -798,7 +838,13 @@ Deno.serve(async (req: Request) => {
     }
   }
 
-  // 5) Neue Bestellung – nur, wenn die Rückgabefrist noch läuft (v13)
+  // 5) v26: Neue Bestellung nur aus einer echten Bestellbestätigung – keine Werbung, Rechnung oder Versandmail
+  const verdict = isShipping ? "shipping_unmatched" : confirmationVerdict(subject, text, orderNumber, bulk);
+  if (verdict !== "confirm") {
+    diag("not_created", { reason: verdict, bulk, has_number: !!orderNumber, from_domain: domainOf(from) });
+    return json({ ok: true, kind: "skipped_" + verdict }); // 200 → Abhol-Skript legt die Mail als verarbeitet ab
+  }
+  // Neue Bestellung – nur, wenn die Rückgabefrist noch läuft (v13)
   if (expired) {
     diag("skipped_expired");
     return json({ ok: true, kind: "skipped_expired" }); // 200 → Abhol-Skript löscht die Mail
@@ -809,6 +855,16 @@ Deno.serve(async (req: Request) => {
   const productName = summaryName(items) ?? (product.length >= 3 ? product : `Bestellung bei ${shop.name}`);
   const itemSum = items.length && items.every((i) => i.price !== undefined)
     ? Math.round(items.reduce((s, i) => s + i.price!, 0) * 100) / 100 : null;
+
+  // v26: Ohne Bestellnummer – gleiche Bestellung (Shop + Name) in den letzten 3 Tagen nicht doppelt anlegen
+  if (!orderNumber) {
+    const { data: dup } = await db.from("orders").select("id").eq("user_id", u.userId).eq("shop", shop.name)
+      .eq("product_name", productName).gte("order_date", isoDay(new Date(date.getTime() - 3 * DAY_MS))).limit(1);
+    if (dup?.length) {
+      diag("duplicate_without_number");
+      return json({ ok: true, kind: "duplicate", order_id: dup[0].id });
+    }
+  }
 
   const { data: order, error } = await db.from("orders").insert({
     user_id: u.userId,
