@@ -374,6 +374,16 @@
       color: var(--warm-grey); cursor: pointer; transition: all 0.12s;
     }
     .filter-chip.active { background: var(--ink); color: var(--cream); border-color: var(--ink); }
+    .filter-select {
+      margin-left: auto; border: 1px solid var(--stone-dark); background: var(--white); border-radius: 99px;
+      padding: 5px 30px 5px 14px; font-family: var(--font-sans); font-size: 12px; font-weight: 500; color: var(--warm-grey);
+      cursor: pointer; max-width: 220px; appearance: none; -webkit-appearance: none;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E");
+      background-repeat: no-repeat; background-position: right 12px center;
+    }
+    .filter-select.active { background-color: var(--ink); color: var(--cream); border-color: var(--ink); }
+    .filter-select[hidden] { display: none; }
+    @media (max-width: 600px) { .filter-select { margin-left: 0; max-width: 100%; } }
 
     /* ── Premium Lock ── */
     .premium-lock { text-align: center; padding: 56px 24px; background: linear-gradient(135deg, var(--amber-l), var(--white)); border: 1px solid var(--amber-b); border-radius: var(--r-lg); }
@@ -783,6 +793,7 @@
         <button class="filter-chip" data-f="active" onclick="setOrderFilter('active')">Frist läuft</button>
         <button class="filter-chip" data-f="returned" onclick="setOrderFilter('returned')">Retourniert</button>
         <button class="filter-chip" data-f="kept" onclick="setOrderFilter('kept')">Behalten</button>
+        <select class="filter-select" id="order-shop-filter" aria-label="Nach Shop filtern" onchange="setShopFilter(this.value)" hidden></select>
       </div>
       <div class="card">
         <div class="table-scroll">
@@ -1165,6 +1176,7 @@ const state = {
   warranties: [],
   shipments: [],
   orderFilter: 'alle',
+  shopFilter: '',
   authMode: 'login',
 };
 
@@ -2110,9 +2122,35 @@ function setOrderFilter(f) {
   document.querySelectorAll('#order-filters .filter-chip').forEach(c => c.classList.toggle('active', c.dataset.f === f));
   renderOrders();
 }
+// Shop-Filter: Schreibweisen wie „Zalando" / „zalando " zählen als derselbe Shop
+const shopKey = (s) => String(s || '').trim().toLowerCase();
+function setShopFilter(key) {
+  state.shopFilter = key;
+  renderOrders();
+}
+function renderShopFilter() {
+  const sel = $('order-shop-filter');
+  const shops = new Map();
+  state.orders.forEach(o => {
+    const k = shopKey(o.shop);
+    if (!k) return;
+    const e = shops.get(k) || { name: String(o.shop).trim(), n: 0 };
+    e.n++;
+    shops.set(k, e);
+  });
+  if (state.shopFilter && !shops.has(state.shopFilter)) state.shopFilter = '';
+  const list = [...shops.entries()].sort((a, b) => a[1].name.localeCompare(b[1].name, 'de'));
+  sel.innerHTML = `<option value="">Alle Shops</option>` +
+    list.map(([k, e]) => `<option value="${esc(k)}">${esc(e.name)} (${e.n})</option>`).join('');
+  sel.value = state.shopFilter;
+  sel.hidden = list.length < 2 && !state.shopFilter;
+  sel.classList.toggle('active', !!state.shopFilter);
+}
 function renderOrders() {
+  renderShopFilter();
   let rows = [...state.orders].sort(compareOrders);
   if (state.orderFilter !== 'alle') rows = rows.filter(o => o.status === state.orderFilter);
+  if (state.shopFilter) rows = rows.filter(o => shopKey(o.shop) === state.shopFilter);
 
   // Free: Historie auf 30 Tage begrenzen (abgeschlossene Bestellungen)
   let hiddenCount = 0;
@@ -2145,6 +2183,12 @@ function renderOrders() {
       </td>
     </tr>`).join('')}</tbody></table>
     ${hiddenCount ? `<div class="free-limit-note" style="margin-top:14px">${hiddenCount} ältere Bestellung${hiddenCount === 1 ? '' : 'en'} ausgeblendet — der Free-Plan zeigt ${FREE_HISTORY_DAYS} Tage Historie. <button class="link-btn" onclick="openPremiumModal()">Mit Premium alles sehen →</button></div>` : ''}`
+  : state.orders.length && (state.orderFilter !== 'alle' || state.shopFilter)
+  ? `<div class="empty-state" style="border:none">
+      <h3>Keine passenden Bestellungen</h3>
+      <p>Für diesen Filter gibt es gerade keine Bestellungen.</p>
+      <button class="btn-inline" onclick="state.shopFilter='';setOrderFilter('alle')">Filter zurücksetzen</button>
+    </div>`
   : `<div class="empty-state" style="border:none">
       <div class="empty-state-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg></div>
       <h3>Noch keine Bestellungen</h3>
