@@ -389,7 +389,7 @@ const EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
 
 // v27: Mails an Verkäufer auf Marktplätzen (Vinted, eBay, Kleinanzeigen, Etsy …). Nicht „Verkauft von …“ –
 // das steht auch in normalen Bestellbestätigungen (Amazon).
-const SELLER_RE = /\bdu hast [^\n]{0,60}verkauft|\bsie haben [^\n]{0,60}verkauft|(dein|ihr) artikel [^\n]{0,40}(wurde |ist )?verkauft|\bwurde verkauft\b|\bist verkauft\b|neuer verkauf|glückwunsch[^\n]{0,40}verkauf|(bitte )?versende (den|deinen|ihren) artikel|(bitte )?(verschicke|sende) (den|deinen) artikel|versandetikett für deinen verkauf|der käufer hat|die käuferin hat|(dein|ihr) käufer|nachricht von (deinem|ihrem) käufer|\byou sold\b|your item (has )?sold|ship (your|the) item|verkaufserlös|auszahlung (deines|ihres) (verkaufs|guthabens)/i;
+const SELLER_RE = /\bdu hast [^\n]{0,60}verkauft|\bsie haben [^\n]{0,60}verkauft|(dein|ihr) artikel [^\n]{0,40}(wurde |ist )?verkauft|\bwurde verkauft\b|\bist verkauft\b|neuer verkauf|glückwunsch[^\n]{0,40}verkauf|(bitte )?versende (den|deinen|ihren) artikel|(bitte )?(verschicke|sende) (den|deinen) artikel|versandetikett für deinen verkauf|der käufer hat|die käuferin hat|(dein|ihr) käufer\b(?!schutz)|nachricht von (deinem|ihrem) käufer|\byou sold\b|your item (has )?sold|ship (your|the) item|verkaufserlös|auszahlung (deines|ihres) (verkaufs|guthabens)/i;
 const isSellerMail = (subject: string, text: string) => SELLER_RE.test(subject + "\n" + readable(text).slice(0, 1500));
 
 // Ergebnis: "confirm" = neue Bestellung erlaubt, sonst Grund für das Überspringen
