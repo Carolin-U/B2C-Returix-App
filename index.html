@@ -303,9 +303,18 @@
     .od-item-price { font-variant-numeric: tabular-nums; font-size: 13.5px; font-weight: 500; white-space: nowrap; }
     .od-item.kept { opacity: .55; }
     .item-tag { display: inline-block; font-size: 10.5px; padding: 1px 6px; border-radius: 8px; margin-left: 6px; background: var(--stone); vertical-align: 1px; }
+    .item-tag.green { background: var(--green-l); color: var(--green); }
+    .item-tag.red { background: var(--red-l); color: var(--red); }
+    .od-item-choice { display: flex; gap: 6px; margin-top: 7px; flex-wrap: wrap; }
+    .btn-mini.green.on { border-color: var(--green); color: var(--white); background: var(--green); }
+    .btn-mini.red.on { border-color: var(--red); color: var(--white); background: var(--red); }
+    .od-hint { font-size: 12px; color: var(--muted-grey); margin: 0 0 8px; }
     .r-items { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 10px; }
     .r-item { display: flex; align-items: center; gap: 10px; font-size: 13.5px; cursor: pointer; }
     .r-item input { width: auto; margin: 0; }
+    /* .modal label (Feldüberschrift) nicht auf die Artikelzeilen anwenden */
+    .modal .r-item { display: flex; margin: 0; font-size: 13.5px; font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--ink); }
+    .modal .r-item input { width: 16px; height: 16px; padding: 0; flex-shrink: 0; accent-color: var(--ink); }
     .r-item span:first-of-type { flex: 1; }
     .r-hint { font-size: 12px; color: var(--muted-grey); margin: -4px 0 10px; }
     .od-total { display: flex; justify-content: space-between; padding-top: 12px; font-size: 13.5px; font-weight: 500; }
@@ -1746,12 +1755,21 @@ function openOrderDetail(id) {
   const noImg = `<div class="od-noimg"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg></div>`;
   const ret = o.status === 'returned' ? state.returns.find(x => x.order_id === o.id) : null;
   const back = returnedIdx(o, ret);
-  $('od-items').innerHTML = items.length ? `<div class="od-items">${items.map((i, n) => `
+  // Offene Bestellung mit mehreren Artikeln: jeden Artikel einzeln als behalten/zurück markieren
+  const decide = o.status === 'active' && items.length > 1;
+  const open = items.filter(i => !i.decision).length;
+  const tag = (n, i) => back ? (back.includes(n) ? '<span class="item-tag red">zurück</span>' : '<span class="item-tag green">behalten</span>')
+    : decide && i.decision ? (i.decision === 'kept' ? '<span class="item-tag green">behalten</span>' : '<span class="item-tag red">zurück</span>') : '';
+  $('od-items').innerHTML = items.length ? `${decide ? `<p class="od-hint">Markiere jeden Artikel als „Behalten“ oder „Zurück“${open < items.length ? ` (noch ${open} offen)` : ''}. Sind alle entschieden, schließt Returix die Bestellung ab.</p>` : ''}<div class="od-items">${items.map((i, n) => `
       <div class="od-item${back && !back.includes(n) ? ' kept' : ''}">
         ${itemImg(i) ? `<img src="${esc(itemImg(i))}" alt="" loading="lazy" referrerpolicy="no-referrer">` : noImg}
         <div class="od-item-main">
-          <div class="od-item-name">${esc(i.name)}${back ? `<span class="item-tag">${back.includes(n) ? 'zurück' : 'behalten'}</span>` : ''}</div>
+          <div class="od-item-name">${esc(i.name)}${tag(n, i)}</div>
           ${(i.variant || i.qty) ? `<div class="od-item-sub">${[i.variant, i.qty ? 'Menge ' + i.qty : ''].filter(Boolean).map(esc).join(' · ')}</div>` : ''}
+          ${decide ? `<div class="od-item-choice">
+            <button type="button" class="btn-mini green${i.decision === 'kept' ? ' on' : ''}" onclick="setItemDecision('${o.id}',${n},'kept')">Behalten</button>
+            <button type="button" class="btn-mini red${i.decision === 'returned' ? ' on' : ''}" onclick="setItemDecision('${o.id}',${n},'returned')">Zurück</button>
+          </div>` : ''}
         </div>
         <div class="od-item-price">${i.price != null ? fmtEur(i.price) : ''}</div>
       </div>`).join('')}</div>
@@ -1759,7 +1777,8 @@ function openOrderDetail(id) {
     : `<div class="od-empty"><strong style="font-weight:500">${esc(o.product_name)}</strong>${o.amount_eur != null ? ' · ' + fmtEur(o.amount_eur) : ''}<br>Einzelne Artikel mit Foto erscheinen hier, sobald Returix sie in der Bestellmail erkennt. Leite die Bestellbestätigung dafür einfach noch einmal weiter.</div>`;
   $('od-actions').innerHTML = `
     <button type="button" class="btn-secondary" onclick="editOrder('${o.id}')">Bearbeiten</button>
-    ${o.status === 'active' ? `<button type="button" class="btn-secondary" onclick="setOrderStatus('${o.id}','kept')">Behalten</button><button type="button" class="btn-inline" onclick="openReturnModal('${o.id}')">Retoure</button>` : `<button type="button" class="btn-inline" onclick="closeModal()">Schließen</button>`}`;
+    ${o.status === 'active' ? `<button type="button" class="btn-secondary" onclick="setOrderStatus('${o.id}','kept')">${items.length > 1 ? 'Alles behalten' : 'Behalten'}</button><button type="button" class="btn-inline" onclick="openReturnModal('${o.id}')">Retoure</button>`
+      : `${o.status === 'kept' || o.status === 'returned' ? `<button type="button" class="btn-secondary" onclick="undoOrderStatus('${o.id}')">${o.status === 'kept' ? 'Doch nicht behalten' : 'Retoure zurücknehmen'}</button>` : ''}<button type="button" class="btn-inline" onclick="closeModal()">Schließen</button>`}`;
   openModal('modal-order-detail');
 }
 function renderAll() {
@@ -2011,6 +2030,40 @@ async function setOrderStatus(id, status) {
   toast(status === 'kept' ? 'Als „behalten" markiert.' : 'Aktualisiert.');
   await loadAll(); renderAll();
 }
+// Versehentlich „Behalten“ oder „Retoure“ getippt → Bestellung wieder öffnen
+async function undoOrderStatus(id) {
+  const o = state.orders.find(x => x.id === id);
+  if (!o || (o.status !== 'kept' && o.status !== 'returned')) return;
+  if (o.status === 'returned') {
+    if (!confirm('Retoure zurücknehmen? Die erfasste Retoure wird gelöscht und die Bestellung ist wieder offen.')) return;
+    const { error } = await db.from('returns').delete().eq('order_id', id);
+    if (error) { toast('Fehler: ' + error.message); return; }
+  }
+  const { error } = await db.from('orders').update({ status: 'active', updated_at: new Date().toISOString() }).eq('id', id);
+  if (error) { toast('Fehler: ' + error.message); return; }
+  toast('Bestellung ist wieder offen.');
+  await loadAll(); renderAll();
+  if ($('modal-overlay').classList.contains('show') && $('modal-order-detail').style.display === 'block') openOrderDetail(id);
+}
+// Einzelnen Artikel als behalten/zurück markieren (nochmal tippen hebt die Markierung auf).
+// Gespeichert in orders.items[n].decision; sind alle entschieden, wird die Bestellung abgeschlossen.
+async function setItemDecision(id, n, decision) {
+  const o = state.orders.find(x => x.id === id);
+  const items = orderItems(o).map(i => ({ ...i }));
+  if (!items[n]) return;
+  if (items[n].decision === decision) delete items[n].decision; else items[n].decision = decision;
+  const { error } = await db.from('orders').update({ items, updated_at: new Date().toISOString() }).eq('id', id);
+  if (error) { toast('Fehler: ' + error.message); return; }
+  o.items = items;
+  if (items.every(i => i.decision)) {
+    if (items.every(i => i.decision === 'kept')) { await setOrderStatus(id, 'kept'); closeModal(); return; }
+    renderAll();
+    openReturnModal(id); // zurückgeschickte Artikel sind vorausgewählt
+    return;
+  }
+  renderAll();
+  openOrderDetail(id);
+}
 async function deleteOrder(id) {
   if (!confirm('Bestellung wirklich löschen?')) return;
   const imgs = orderItems(state.orders.find(x => x.id === id)).map(i => i.image_path).filter(Boolean);
@@ -2033,10 +2086,11 @@ function openReturnModal(orderId) {
   const items = orderItems(o);
   $('r-items-wrap').style.display = items.length > 1 ? '' : 'none';
   $('r-items').innerHTML = items.length > 1 ? items.map((i, n) => `
-    <label class="r-item"><input type="checkbox" value="${n}" checked onchange="updateReturnRefund()">
+    <label class="r-item"><input type="checkbox" value="${n}"${i.decision === 'kept' ? '' : ' checked'} onchange="updateReturnRefund()">
       <span>${esc(i.name)}${i.variant ? ` <span style="color:var(--muted-grey)">· ${esc(i.variant)}</span>` : ''}</span>
       <span>${i.price != null ? fmtEur(i.price) : ''}</span></label>`).join('') : '';
   $('r-items-hint').textContent = '';
+  if (items.length > 1 && items.some(i => i.decision === 'kept')) updateReturnRefund();
   openModal('modal-return');
 }
 // Erwartete Erstattung = Summe der zurückgeschickten Artikel (wenn alle Preise bekannt sind)
@@ -2073,7 +2127,9 @@ async function saveReturn(e) {
     ...(partItems ? { items: partItems } : {}),
   });
   if (e1) { toast('Fehler: ' + e1.message); return false; }
-  await db.from('orders').update({ status: 'returned', updated_at: new Date().toISOString() }).eq('id', orderId);
+  const upd = { status: 'returned', updated_at: new Date().toISOString() };
+  if (sel) upd.items = orderItems(order).map((i, n) => ({ ...i, decision: sel.includes(n) ? 'returned' : 'kept' }));
+  await db.from('orders').update(upd).eq('id', orderId);
   closeModal();
   toast('Retoure gespeichert — Erstattung wird getrackt.');
   await loadAll(); renderAll();
@@ -2236,6 +2292,7 @@ function renderOrders() {
       <td>${statusPill(o)}</td>
       <td style="white-space:nowrap">
         ${o.status === 'active' ? `<button class="btn-mini red" onclick="openReturnModal('${o.id}')">Retoure</button> <button class="btn-mini green" onclick="setOrderStatus('${o.id}','kept')">Behalten</button> ` : ''}
+        ${o.status === 'kept' || o.status === 'returned' ? `<button class="btn-mini" onclick="undoOrderStatus('${o.id}')">Rückgängig</button> ` : ''}
         <button class="btn-mini" onclick="editOrder('${o.id}')">Bearbeiten</button>
         <button class="btn-mini red" onclick="deleteOrder('${o.id}')">Löschen</button>
       </td>
