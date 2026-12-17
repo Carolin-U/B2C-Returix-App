@@ -301,6 +301,13 @@
     .od-item-name { font-size: 13.5px; font-weight: 500; }
     .od-item-sub { font-size: 12px; color: var(--muted-grey); margin-top: 2px; }
     .od-item-price { font-variant-numeric: tabular-nums; font-size: 13.5px; font-weight: 500; white-space: nowrap; }
+    .od-item.kept { opacity: .55; }
+    .item-tag { display: inline-block; font-size: 10.5px; padding: 1px 6px; border-radius: 8px; margin-left: 6px; background: var(--stone); vertical-align: 1px; }
+    .r-items { display: flex; flex-direction: column; gap: 6px; margin: 4px 0 10px; }
+    .r-item { display: flex; align-items: center; gap: 10px; font-size: 13.5px; cursor: pointer; }
+    .r-item input { width: auto; margin: 0; }
+    .r-item span:first-of-type { flex: 1; }
+    .r-hint { font-size: 12px; color: var(--muted-grey); margin: -4px 0 10px; }
     .od-total { display: flex; justify-content: space-between; padding-top: 12px; font-size: 13.5px; font-weight: 500; }
     .od-empty { font-size: 13px; color: var(--warm-grey); background: var(--cream); border-radius: var(--r-sm); padding: 12px 14px; }
 
@@ -374,6 +381,17 @@
       color: var(--warm-grey); cursor: pointer; transition: all 0.12s;
     }
     .filter-chip.active { background: var(--ink); color: var(--cream); border-color: var(--ink); }
+    .shop-filter-bar { display: flex; align-items: center; gap: 10px; margin: -6px 0 18px; }
+    .shop-filter-bar label { font-size: 11px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted-grey); }
+    .filter-select {
+      border: 1px solid var(--stone-dark); background-color: var(--white); border-radius: 99px;
+      padding: 7px 34px 7px 16px; font-family: var(--font-sans); font-size: 13px; font-weight: 500; color: var(--ink);
+      cursor: pointer; min-width: 180px; max-width: 100%; appearance: none; -webkit-appearance: none;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E");
+      background-repeat: no-repeat; background-position: right 14px center;
+    }
+    .filter-select.active { background-color: var(--ink); color: var(--cream); border-color: var(--ink); }
+    @media (max-width: 600px) { .shop-filter-bar .filter-select { flex: 1; } }
 
     /* ── Premium Lock ── */
     .premium-lock { text-align: center; padding: 56px 24px; background: linear-gradient(135deg, var(--amber-l), var(--white)); border: 1px solid var(--amber-b); border-radius: var(--r-lg); }
@@ -754,6 +772,10 @@
         </div>
         <button class="btn-inline" onclick="openOrderModal()">+ Bestellung erfassen</button>
       </div>
+      <div class="shop-filter-bar">
+        <label for="dash-shop-filter">Shop</label>
+        <select class="filter-select shop-filter-select" id="dash-shop-filter" onchange="setShopFilter(this.value)"></select>
+      </div>
       <div id="dash-checklist"></div>
       <div id="dash-free-note"></div>
       <div class="kpi-grid" id="dash-kpis"></div>
@@ -777,6 +799,10 @@
           <p class="view-subtitle">Deine komplette Bestell- und Retouren-Historie.</p>
         </div>
         <button class="btn-inline" onclick="openOrderModal()">+ Bestellung erfassen</button>
+      </div>
+      <div class="shop-filter-bar">
+        <label for="order-shop-filter">Shop</label>
+        <select class="filter-select shop-filter-select" id="order-shop-filter" onchange="setShopFilter(this.value)"></select>
       </div>
       <div class="filter-row" id="order-filters">
         <button class="filter-chip active" data-f="alle" onclick="setOrderFilter('alle')">Alle</button>
@@ -988,6 +1014,11 @@
     <p class="modal-sub" id="return-modal-sub">—</p>
     <form onsubmit="return saveReturn(event)">
       <input type="hidden" id="r-order-id">
+      <div id="r-items-wrap" style="display:none">
+        <label>Welche Artikel schickst du zurück?</label>
+        <div class="r-items" id="r-items"></div>
+        <p class="r-hint" id="r-items-hint"></p>
+      </div>
       <label>Grund der Retoure</label>
       <select id="r-reason">
         <option>Zu klein</option>
@@ -1165,6 +1196,7 @@ const state = {
   warranties: [],
   shipments: [],
   orderFilter: 'alle',
+  shopFilter: '',
   authMode: 'login',
 };
 
@@ -1712,11 +1744,13 @@ function openOrderDetail(id) {
     <dt>Bestellt am</dt><dd>${fmtDate(o.order_date)}</dd>
     <dt>Rückgabe bis</dt><dd>${fmtDate(o.return_deadline)}${o.status === 'active' && d >= 0 ? ` <span style="font-weight:300;color:var(--muted-grey)">(noch ${d} Tag${d === 1 ? '' : 'e'})</span>` : ''}</dd>`;
   const noImg = `<div class="od-noimg"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg></div>`;
-  $('od-items').innerHTML = items.length ? `<div class="od-items">${items.map(i => `
-      <div class="od-item">
+  const ret = o.status === 'returned' ? state.returns.find(x => x.order_id === o.id) : null;
+  const back = returnedIdx(o, ret);
+  $('od-items').innerHTML = items.length ? `<div class="od-items">${items.map((i, n) => `
+      <div class="od-item${back && !back.includes(n) ? ' kept' : ''}">
         ${itemImg(i) ? `<img src="${esc(itemImg(i))}" alt="" loading="lazy" referrerpolicy="no-referrer">` : noImg}
         <div class="od-item-main">
-          <div class="od-item-name">${esc(i.name)}</div>
+          <div class="od-item-name">${esc(i.name)}${back ? `<span class="item-tag">${back.includes(n) ? 'zurück' : 'behalten'}</span>` : ''}</div>
           ${(i.variant || i.qty) ? `<div class="od-item-sub">${[i.variant, i.qty ? 'Menge ' + i.qty : ''].filter(Boolean).map(esc).join(' · ')}</div>` : ''}
         </div>
         <div class="od-item-price">${i.price != null ? fmtEur(i.price) : ''}</div>
@@ -1995,11 +2029,40 @@ function openReturnModal(orderId) {
   $('r-order-id').value = orderId;
   $('return-modal-sub').textContent = `${o.product_name} (${o.shop})`;
   $('r-refund').value = o.amount_eur ?? '';
+  // Teilretoure: bei mehreren erkannten Artikeln einzeln abhaken (Standard: alle zurück)
+  const items = orderItems(o);
+  $('r-items-wrap').style.display = items.length > 1 ? '' : 'none';
+  $('r-items').innerHTML = items.length > 1 ? items.map((i, n) => `
+    <label class="r-item"><input type="checkbox" value="${n}" checked onchange="updateReturnRefund()">
+      <span>${esc(i.name)}${i.variant ? ` <span style="color:var(--muted-grey)">· ${esc(i.variant)}</span>` : ''}</span>
+      <span>${i.price != null ? fmtEur(i.price) : ''}</span></label>`).join('') : '';
+  $('r-items-hint').textContent = '';
   openModal('modal-return');
 }
+// Erwartete Erstattung = Summe der zurückgeschickten Artikel (wenn alle Preise bekannt sind)
+function returnSelection() {
+  return [...document.querySelectorAll('#r-items input:checked')].map(c => Number(c.value));
+}
+function updateReturnRefund() {
+  const o = state.orders.find(x => x.id === $('r-order-id').value);
+  const items = orderItems(o);
+  const sel = returnSelection();
+  const kept = items.length - sel.length;
+  $('r-items-hint').textContent = !sel.length ? 'Nichts ausgewählt? Dann markiere die Bestellung lieber als „Behalten“.'
+    : kept ? `${kept} Artikel behältst du.` : '';
+  if (sel.length === items.length) { $('r-refund').value = o?.amount_eur ?? ''; return; }
+  const picked = sel.map(n => items[n]);
+  if (picked.every(i => i.price != null)) $('r-refund').value = (Math.round(picked.reduce((s, i) => s + Number(i.price), 0) * 100) / 100).toFixed(2);
+}
+// Zurückgeschickte Artikel einer Retoure (null = ganze Bestellung)
+const returnedIdx = (o, r) => Array.isArray(r?.items) && r.items.length < orderItems(o).length ? r.items : null;
 async function saveReturn(e) {
   e.preventDefault();
   const orderId = $('r-order-id').value;
+  const order = state.orders.find(x => x.id === orderId);
+  const sel = orderItems(order).length > 1 ? returnSelection() : null;
+  if (sel && !sel.length) { toast('Bitte mindestens einen Artikel auswählen.'); return false; }
+  const partItems = sel && sel.length < orderItems(order).length ? sel : null;
   const { error: e1 } = await db.from('returns').insert({
     user_id: state.user.id,
     order_id: orderId,
@@ -2007,6 +2070,7 @@ async function saveReturn(e) {
     status: 'sent',
     refund_eur: $('r-refund').value ? Number($('r-refund').value) : null,
     returned_at: todayStr(),
+    ...(partItems ? { items: partItems } : {}),
   });
   if (e1) { toast('Fehler: ' + e1.message); return false; }
   await db.from('orders').update({ status: 'returned', updated_at: new Date().toISOString() }).eq('id', orderId);
@@ -2056,8 +2120,9 @@ function renderDashboard() {
   } else freeNote.innerHTML = '';
 
   // Fristen-Liste
+  renderShopFilter();
   const list = state.orders
-    .filter(o => o.status === 'active')
+    .filter(o => o.status === 'active' && (!state.shopFilter || shopKey(o.shop) === state.shopFilter))
     .sort(compareOrders);
   $('dash-deadlines').innerHTML = list.length ? list.map(o => {
     const d = daysUntil(o.return_deadline);
@@ -2066,8 +2131,8 @@ function renderDashboard() {
       ${deadlinePill(d)}
       ${orderThumb(o)}
       <div class="deadline-main">
-        <div class="deadline-title">${esc(o.product_name)}</div>
-        <div class="deadline-meta">${esc(o.shop)}${o.order_number ? ' · Nr. ' + esc(o.order_number) : ''} · bestellt ${fmtDate(o.order_date)} · Frist bis ${fmtDate(o.return_deadline)}</div>
+        <div class="deadline-title">${esc(shopName(o))}</div>
+        <div class="deadline-meta">${[o.product_name, o.order_number ? 'Nr. ' + o.order_number : '', 'bestellt ' + fmtDate(o.order_date), 'Frist bis ' + fmtDate(o.return_deadline)].filter(Boolean).map(esc).join(' · ')}</div>
         ${orderItems(o).length > 1 && line ? `<div class="deadline-items">${esc(line)}</div>` : ''}
       </div>
       <div class="deadline-amount">${fmtEur(o.amount_eur)}</div>
@@ -2078,9 +2143,10 @@ function renderDashboard() {
     </div>`;
   }).join('') : `<div class="empty-state">
       <div class="empty-state-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg></div>
-      <h3>Keine laufenden Fristen</h3>
-      <p>Erfasse deine erste Bestellung — Returix zählt die Rückgabefrist ab sofort mit.</p>
-      <button class="btn-inline" onclick="openOrderModal()">+ Bestellung erfassen</button>
+      <h3>Keine laufenden Fristen${state.shopFilter ? ' bei diesem Shop' : ''}</h3>
+      ${state.shopFilter ? `<p>Für den gewählten Shop läuft gerade keine Rückgabefrist.</p>
+      <button class="btn-inline" onclick="setShopFilter('')">Alle Shops anzeigen</button>` : `<p>Erfasse deine erste Bestellung — Returix zählt die Rückgabefrist ab sofort mit.</p>
+      <button class="btn-inline" onclick="openOrderModal()">+ Bestellung erfassen</button>`}
     </div>`;
 
   // Offene Erstattungen
@@ -2094,8 +2160,8 @@ function renderDashboard() {
       return `<div class="deadline-row">
         <div class="deadline-days ${overdue ? 'bad' : 'warn'}">${days} Tg.</div>
         <div class="deadline-main">
-          <div class="deadline-title">${esc(o?.product_name || 'Retoure')}</div>
-          <div class="deadline-meta">${esc(o?.shop || '')} · zurückgeschickt ${fmtDate(r.returned_at)}${overdue ? ' · <strong style="color:var(--red)">über 14 Tage — beim Shop nachhaken!</strong>' : ''}</div>
+          <div class="deadline-title">${esc(o ? shopName(o) : 'Retoure')}</div>
+          <div class="deadline-meta">${o?.product_name ? esc(o.product_name) + ' · ' : ''}zurückgeschickt ${fmtDate(r.returned_at)}${overdue ? ' · <strong style="color:var(--red)">über 14 Tage — beim Shop nachhaken!</strong>' : ''}</div>
         </div>
         <div class="deadline-amount">${fmtEur(r.refund_eur)}</div>
         <div class="deadline-actions"><button class="btn-mini green" onclick="markRefunded('${r.id}')">Geld erhalten ✓</button></div>
@@ -2110,9 +2176,40 @@ function setOrderFilter(f) {
   document.querySelectorAll('#order-filters .filter-chip').forEach(c => c.classList.toggle('active', c.dataset.f === f));
   renderOrders();
 }
+// Shop-Filter: Schreibweisen wie „Zalando" / „zalando " zählen als derselbe Shop
+// Einheitliche Überschrift für Bestellungen: der Shop-Name
+function shopName(o) { return String(o.shop || '').trim() || 'Bestellung'; }
+function shopKey(s) { return String(s || '').trim().toLowerCase(); }
+function setShopFilter(key) {
+  state.shopFilter = key;
+  renderOrders();
+  renderDashboard();
+}
+// Gleiche Shop-Auswahl oben in Übersicht und Bestellungen
+function renderShopFilter() {
+  const shops = new Map();
+  state.orders.forEach(o => {
+    const k = shopKey(o.shop);
+    if (!k) return;
+    const e = shops.get(k) || { name: String(o.shop).trim(), n: 0 };
+    e.n++;
+    shops.set(k, e);
+  });
+  if (state.shopFilter && !shops.has(state.shopFilter)) state.shopFilter = '';
+  const list = [...shops.entries()].sort((a, b) => a[1].name.localeCompare(b[1].name, 'de'));
+  const html = `<option value="">Alle Shops (${state.orders.length})</option>` +
+    list.map(([k, e]) => `<option value="${esc(k)}">${esc(e.name)} (${e.n})</option>`).join('');
+  document.querySelectorAll('.shop-filter-select').forEach(sel => {
+    sel.innerHTML = html;
+    sel.value = state.shopFilter;
+    sel.classList.toggle('active', !!state.shopFilter);
+  });
+}
 function renderOrders() {
+  renderShopFilter();
   let rows = [...state.orders].sort(compareOrders);
   if (state.orderFilter !== 'alle') rows = rows.filter(o => o.status === state.orderFilter);
+  if (state.shopFilter) rows = rows.filter(o => shopKey(o.shop) === state.shopFilter);
 
   // Free: Historie auf 30 Tage begrenzen (abgeschlossene Bestellungen)
   let hiddenCount = 0;
@@ -2124,16 +2221,15 @@ function renderOrders() {
 
   const statusPill = (o) => {
     if (o.status === 'active') { const d = daysUntil(o.return_deadline); return d < 0 ? '<span class="status-pill off">Frist abgelaufen</span>' : `<span class="status-pill ${d <= 3 ? 'bad' : d <= 7 ? 'warn' : 'ok'}">Frist läuft (${d} Tg.)</span>`; }
-    if (o.status === 'returned') { const r = state.returns.find(x => x.order_id === o.id); return r?.status === 'refunded' ? '<span class="status-pill ok">Erstattet</span>' : '<span class="status-pill warn">Retourniert</span>'; }
+    if (o.status === 'returned') { const r = state.returns.find(x => x.order_id === o.id); const part = !!returnedIdx(o, r); return r?.status === 'refunded' ? `<span class="status-pill ok">${part ? 'Teilweise erstattet' : 'Erstattet'}</span>` : `<span class="status-pill warn">${part ? 'Teilweise retourniert' : 'Retourniert'}</span>`; }
     if (o.status === 'kept') return '<span class="status-pill ok">Behalten</span>';
     return '<span class="status-pill off">Abgelaufen</span>';
   };
 
   $('orders-table').innerHTML = rows.length ? `<table class="data-table">
-    <thead><tr><th>Produkt</th><th>Shop</th><th>Bestellt</th><th>Frist bis</th><th class="num">Betrag</th><th>Status</th><th></th></tr></thead>
+    <thead><tr><th>Bestellung</th><th>Bestellt</th><th>Frist bis</th><th class="num">Betrag</th><th>Status</th><th></th></tr></thead>
     <tbody>${rows.map(o => `<tr>
-      <td><button class="link-btn" style="text-align:left" onclick="openOrderDetail('${o.id}')">${esc(o.product_name)}</button>${o.order_number ? `<br><span style="font-size:11.5px;color:var(--muted-grey)">Nr. ${esc(o.order_number)}</span>` : ''}</td>
-      <td>${esc(o.shop)}</td>
+      <td><button class="link-btn" style="text-align:left" onclick="openOrderDetail('${o.id}')">${esc(shopName(o))}</button>${(o.product_name || o.order_number) ? `<br><span style="font-size:11.5px;color:var(--muted-grey)">${[o.product_name, o.order_number ? 'Nr. ' + o.order_number : ''].filter(Boolean).map(esc).join(' · ')}</span>` : ''}</td>
       <td>${fmtDate(o.order_date)}</td>
       <td>${fmtDate(o.return_deadline)}</td>
       <td class="num">${fmtEur(o.amount_eur)}</td>
@@ -2145,6 +2241,12 @@ function renderOrders() {
       </td>
     </tr>`).join('')}</tbody></table>
     ${hiddenCount ? `<div class="free-limit-note" style="margin-top:14px">${hiddenCount} ältere Bestellung${hiddenCount === 1 ? '' : 'en'} ausgeblendet — der Free-Plan zeigt ${FREE_HISTORY_DAYS} Tage Historie. <button class="link-btn" onclick="openPremiumModal()">Mit Premium alles sehen →</button></div>` : ''}`
+  : state.orders.length && (state.orderFilter !== 'alle' || state.shopFilter)
+  ? `<div class="empty-state" style="border:none">
+      <h3>Keine passenden Bestellungen</h3>
+      <p>Für diesen Filter gibt es gerade keine Bestellungen.</p>
+      <button class="btn-inline" onclick="state.shopFilter='';setOrderFilter('alle')">Filter zurücksetzen</button>
+    </div>`
   : `<div class="empty-state" style="border:none">
       <div class="empty-state-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg></div>
       <h3>Noch keine Bestellungen</h3>
