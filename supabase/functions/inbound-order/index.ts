@@ -1,4 +1,6 @@
-// Returix — Inbound-Order v26 (Strato-Variante)
+// Returix — Inbound-Order v27 (Strato-Variante)
+// Neu in v27: Verkaufsmails (z. B. Vinted, eBay, Kleinanzeigen: „Du hast … verkauft“, „Bitte versende den Artikel“)
+//   und Nachrichten von Käufern legen keine Bestellung an – die Nutzerin hat dort verkauft, nicht gekauft.
 // Neu in v26: Neue Bestellungen entstehen NUR noch aus Bestellbestätigungen. Werbung/Newsletter
 //   („12 % auf Alles“, „Letzter Bestelltag“, „Pre Access“), Rechnungen, Lieferpapiere und Versandmails
 //   legen keine Bestellung mehr an. Versandmails aktualisieren nur noch eine schon bekannte Bestellung.
@@ -385,6 +387,11 @@ const CONFIRM_BODY_RE = /(vielen dank|danke)\s+für\s+(deine|ihre)\s+bestellung|
 // Emojis im Betreff sind fast immer Werbung
 const EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
 
+// v27: Mails an Verkäufer auf Marktplätzen (Vinted, eBay, Kleinanzeigen, Etsy …). Nicht „Verkauft von …“ –
+// das steht auch in normalen Bestellbestätigungen (Amazon).
+const SELLER_RE = /\bdu hast [^\n]{0,60}verkauft|\bsie haben [^\n]{0,60}verkauft|(dein|ihr) artikel [^\n]{0,40}(wurde |ist )?verkauft|\bwurde verkauft\b|\bist verkauft\b|neuer verkauf|glückwunsch[^\n]{0,40}verkauf|(bitte )?versende (den|deinen|ihren) artikel|(bitte )?(verschicke|sende) (den|deinen) artikel|versandetikett für deinen verkauf|der käufer hat|die käuferin hat|(dein|ihr) käufer|nachricht von (deinem|ihrem) käufer|\byou sold\b|your item (has )?sold|ship (your|the) item|verkaufserlös|auszahlung (deines|ihres) (verkaufs|guthabens)/i;
+const isSellerMail = (subject: string, text: string) => SELLER_RE.test(subject + "\n" + readable(text).slice(0, 1500));
+
 // Ergebnis: "confirm" = neue Bestellung erlaubt, sonst Grund für das Überspringen
 function confirmationVerdict(subject: string, text: string, orderNumber: string | null, bulk: boolean): "confirm" | "promo" | "not_confirmation" | "other_mail" {
   const s = subject.replace(/^((re|aw|fwd?|wg|wtr|fw):\s*)+/i, "").trim();
@@ -554,7 +561,7 @@ async function storeImages(db: any, userId: string, orderId: string, items: Item
 // Diagnose ohne personenbezogene Daten: nur Ereignis, Gründe, Zähler, Domains
 const domainOf = (addr: string) => (addr.split("@")[1] ?? "").toLowerCase();
 const diag = (event: string, data: Record<string, unknown> = {}) =>
-  console.log(JSON.stringify({ fn: "inbound-order", v: 26, event, ...data }));
+  console.log(JSON.stringify({ fn: "inbound-order", v: 27, event, ...data }));
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -650,6 +657,12 @@ Deno.serve(async (req: Request) => {
     if (error) return json({ error: error.message }, 500);
     diag("verification_mail", { has_code: !!code, from_domain: domainOf(from) });
     return json({ ok: true, kind: "verification" });
+  }
+
+  // v27: Verkaufsmails (Nutzerin ist Verkäuferin) – nie als Bestellung, Retoure oder Versand behandeln
+  if (isSellerMail(subject, text)) {
+    diag("seller_mail", { from_domain: domainOf(from) });
+    return json({ ok: true, kind: "skipped_sale" });
   }
 
   // 3a) v23: Retouren- und Erstattungsmails – nie als neue Bestellung anlegen
